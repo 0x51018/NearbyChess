@@ -36,6 +36,8 @@ final class PeerSession: NSObject, ObservableObject {
     @Published private(set) var status: Status = .idle
     @Published private(set) var foundPeers: [MCPeerID] = []
     @Published var lastError: String?
+    /// Recent connection events, shown in the lobby to diagnose failures on real devices.
+    @Published private(set) var log: [String] = []
 
     let myPeerID: MCPeerID
     private let session: MCSession
@@ -50,11 +52,41 @@ final class PeerSession: NSObject, ObservableObject {
     var onDisconnect: (() -> Void)?
 
     init(displayName: String) {
-        myPeerID = MCPeerID(displayName: displayName)
-        session = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .required)
+        myPeerID = Self.storedPeerID(displayName: displayName)
+        // Moves are not sensitive; unencrypted sessions avoid DTLS negotiation failures between devices.
+        session = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .none)
         super.init()
         session.delegate = self
     }
+
+    /// Reuse the same MCPeerID for the same name across launches, as Apple recommends.
+    /// A fresh ID every time leaves stale peers in other devices' lists.
+    private static func storedPeerID(displayName: String) -> MCPeerID {
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: "peerIDName") == displayName,
+           let data = defaults.data(forKey: "peerID"),
+           let stored = try? NSKeyedUnarchiver.unarchivedObject(ofClass: MCPeerID.self, from: data) {
+            return stored
+        }
+        let peerID = MCPeerID(displayName: displayName)
+        if let data = try? NSKeyedArchiver.archivedData(withRootObject: peerID, requiringSecureCoding: true) {
+            defaults.set(data, forKey: "peerID")
+            defaults.set(displayName, forKey: "peerIDName")
+        }
+        return peerID
+    }
+
+    private func record(_ event: String) {
+        let time = Self.timeFormatter.string(from: Date())
+        log.append("\(time)  \(event)")
+        if log.count > 12 { log.removeFirst(log.count - 12) }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
 
     func startBrowsing() {
         stopAdvertising()
@@ -65,6 +97,7 @@ final class PeerSession: NSObject, ObservableObject {
         browser.startBrowsingForPeers()
         self.browser = browser
         status = .browsing
+        record("방 찾기 시작")
     }
 
     func host(as color: PieceColor) {
@@ -77,6 +110,7 @@ final class PeerSession: NSObject, ObservableObject {
         advertiser.startAdvertisingPeer()
         self.advertiser = advertiser
         status = .hosting
+        record("방 열기 (\(color.koreanName))")
     }
 
     func cancelHosting() {
@@ -86,8 +120,9 @@ final class PeerSession: NSObject, ObservableObject {
     func join(_ peer: MCPeerID) {
         guard let browser else { return }
         lastError = nil
-        browser.invitePeer(peer, to: session, withContext: nil, timeout: 20)
+        browser.invitePeer(peer, to: session, withContext: nil, timeout: 30)
         status = .connecting(peer.displayName)
+        record("\(peer.displayName)에게 참가 요청")
     }
 
     func stop() {
@@ -123,6 +158,14 @@ final class PeerSession: NSObject, ObservableObject {
 extension PeerSession: MCSessionDelegate {
     func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         DispatchQueue.main.async {
+            let stateName: String
+            switch state {
+            case .connected: stateName = "연결됨"
+            case .connecting: stateName = "연결 중"
+            case .notConnected: stateName = "연결 안 됨"
+            @unknown default: stateName = "알 수 없음"
+            }
+            self.record("\(peerID.displayName): \(stateName)")
             switch state {
             case .connected:
                 self.stopAdvertising()
@@ -178,7 +221,11 @@ extension PeerSession: MCNearbyServiceAdvertiserDelegate {
     func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didReceiveInvitationFromPeer peerID: MCPeerID,
                     withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void) {
         // One opponent per room: accept only while nobody is connected.
-        invitationHandler(session.connectedPeers.isEmpty, session)
+        let accept = session.connectedPeers.isEmpty
+        DispatchQueue.main.async {
+            self.record("\(peerID.displayName)의 참가 요청 \(accept ? "수락" : "거절(이미 대국 중)")")
+        }
+        invitationHandler(accept, session)
     }
 
     func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
@@ -192,13 +239,17 @@ extension PeerSession: MCNearbyServiceAdvertiserDelegate {
 extension PeerSession: MCNearbyServiceBrowserDelegate {
     func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String: String]?) {
         DispatchQueue.main.async {
-            if !self.foundPeers.contains(peerID) { self.foundPeers.append(peerID) }
+            if !self.foundPeers.contains(peerID) {
+                self.foundPeers.append(peerID)
+                self.record("발견: \(peerID.displayName)")
+            }
         }
     }
 
     func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
         DispatchQueue.main.async {
             self.foundPeers.removeAll { $0 == peerID }
+            self.record("사라짐: \(peerID.displayName)")
         }
     }
 

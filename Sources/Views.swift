@@ -83,7 +83,7 @@ struct MenuView: View {
             .controlSize(.large)
             .frame(maxWidth: 380)
             Spacer()
-            Text("두 기기 모두 Wi-Fi와 블루투스를 켜 주세요. 공유기나 인터넷 연결은 필요 없습니다.")
+            Text("두 기기 모두 Wi-Fi를 켜 두세요. 공유기 연결이나 인터넷은 필요 없습니다. 개인용 핫스팟을 켠 기기는 연결할 수 없습니다.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -148,8 +148,22 @@ struct LobbyView: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
+            if !peer.log.isEmpty {
+                DisclosureGroup("연결 기록") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(peer.log.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                        }
+                    }
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(.top, 6)
+                }
+            }
             Spacer()
-            Text("한 사람이 방을 열고, 다른 사람이 ‘방 찾기’ 목록에서 참가하세요. 처음 실행하면 ‘로컬 네트워크’ 접근 허용을 물어봅니다. 허용해야 근처 기기를 찾을 수 있습니다.")
+            Text("한 사람이 방을 열고, 다른 사람이 ‘방 찾기’ 목록에서 참가하세요. 두 기기 모두 Wi-Fi가 켜져 있어야 합니다(네트워크 연결은 필요 없음). 처음 실행하면 ‘로컬 네트워크’ 접근 허용을 물어보니 허용해 주세요.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

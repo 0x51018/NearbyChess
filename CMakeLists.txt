@@ -15,7 +15,7 @@ set(IOS_BUNDLE_ID "com.younhj.nearbychess" CACHE STRING "App Store Connect bundl
 set(IOS_DEVELOPMENT_TEAM "" CACHE STRING "Apple Developer Program team ID")
 # Bump APP_BUILD for every TestFlight upload.
 set(APP_VERSION "1.0")
-set(APP_BUILD "1")
+set(APP_BUILD "2")
 
 file(GLOB APP_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Sources/*.swift")
 
