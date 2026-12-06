@@ -9,6 +9,8 @@ struct PromotionRequest: Identifiable {
 /// Drives one game, either on a single device or against a nearby peer.
 final class GameViewModel: ObservableObject {
     let isOnline: Bool
+    /// Set when playing against Stockfish.
+    let computerLevel: ComputerLevel?
     let opponentName: String
     private weak var peer: PeerSession?
 
@@ -33,6 +35,8 @@ final class GameViewModel: ObservableObject {
     @Published var showGameOver = false
     /// Ply being viewed while browsing earlier moves; nil means the live position.
     @Published var viewPly: Int?
+    @Published private(set) var computerThinking = false
+    private var searchToken = 0
 
     /// Identifies the current game in the local history (changes on rematch).
     private(set) var recordID = UUID()
@@ -42,13 +46,26 @@ final class GameViewModel: ObservableObject {
     /// Local two-player game on one device.
     init() {
         isOnline = false
+        computerLevel = nil
         opponentName = ""
         myColor = .white
+    }
+
+    /// Game against Stockfish.
+    init(computer level: ComputerLevel, humanColor: PieceColor) {
+        isOnline = false
+        computerLevel = level
+        opponentName = level.opponentName
+        myColor = humanColor
+        if humanColor == .black {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.requestComputerMove() }
+        }
     }
 
     /// Game against a nearby device.
     init(myColor: PieceColor, opponentName: String, peer: PeerSession) {
         isOnline = true
+        computerLevel = nil
         self.myColor = myColor
         self.opponentName = opponentName
         self.peer = peer
@@ -58,8 +75,11 @@ final class GameViewModel: ObservableObject {
 
     // MARK: Derived state
 
-    var flipped: Bool { isOnline && myColor == .black }
-    var isMyTurn: Bool { !isOnline || game.position.sideToMove == myColor }
+    var isComputer: Bool { computerLevel != nil }
+    /// True when this device controls only one colour (nearby or computer games).
+    var playsOneSide: Bool { isOnline || isComputer }
+    var flipped: Bool { playsOneSide && myColor == .black }
+    var isMyTurn: Bool { !playsOneSide || game.position.sideToMove == myColor }
     var isLive: Bool { viewPly == nil }
     var canMove: Bool { !game.result.isOver && isMyTurn && !opponentLeft && isLive }
 
@@ -83,13 +103,13 @@ final class GameViewModel: ObservableObject {
     var bottomColor: PieceColor { flipped ? .black : .white }
 
     func name(of color: PieceColor) -> String {
-        guard isOnline else { return color.koreanName }
+        guard playsOneSide else { return color.koreanName }
         return color == myColor ? "나" : opponentName
     }
 
     var gameOverTitle: String {
         guard let winner = game.result.winner else { return "무승부" }
-        if isOnline { return winner == myColor ? "승리했습니다!" : "패배했습니다" }
+        if playsOneSide { return winner == myColor ? "승리했습니다!" : "패배했습니다" }
         return "\(winner.koreanName) 승리"
     }
 
@@ -175,12 +195,55 @@ final class GameViewModel: ObservableObject {
         drawOfferPending = false
         incomingDrawOffer = false
         if isOnline { peer?.send(NetMessage(kind: .move, move: move, ply: ply)) }
+        if isComputer { requestComputerMove() }
+    }
+
+    // MARK: Computer
+
+    private func requestComputerMove() {
+        guard let level = computerLevel, !game.result.isOver, game.position.sideToMove != myColor else { return }
+        searchToken += 1
+        let token = searchToken
+        computerThinking = true
+        let started = Date()
+        Stockfish.shared.bestMove(fen: game.position.fen, level: level) { [weak self] move in
+            guard let self, token == self.searchToken else { return }
+            // Never answer instantly: a short pause reads as "thinking" and lets the player's move land.
+            let wait = max(0, 0.45 - Date().timeIntervalSince(started))
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, token == self.searchToken else { return }
+                self.computerThinking = false
+                if let move, self.game.play(move) {
+                    self.selected = nil
+                } else {
+                    self.notice = "Stockfish가 수를 두지 못했습니다. 무르기 후 다시 시도해 주세요."
+                }
+            }
+        }
+    }
+
+    var canTakeBack: Bool { isComputer && game.ply > 0 && (game.ply > 1 || myColor == .white) }
+
+    /// Undoes the computer's reply and the player's last move, so it is the player's turn again.
+    func takeBack() {
+        guard canTakeBack else { return }
+        searchToken += 1
+        computerThinking = false
+        var keep = game.ply - 1
+        while keep > 0 && game.positions[keep].sideToMove != myColor { keep -= 1 }
+        game = ChessGame(replaying: game.moves.prefix(keep).map(\.uci))
+        selected = nil
+        promotion = nil
+        showGameOver = false
+        if game.position.sideToMove != myColor { requestComputerMove() }
     }
 
     // MARK: Actions
 
     func resign() {
-        let color = isOnline ? myColor : game.position.sideToMove
+        let color = playsOneSide ? myColor : game.position.sideToMove
+        searchToken += 1
+        computerThinking = false
         game.resign(color)
         selected = nil
         if isOnline { peer?.send(NetMessage(kind: .resign)) }
@@ -227,6 +290,8 @@ final class GameViewModel: ObservableObject {
     }
 
     private func resetGame(swapColors: Bool) {
+        searchToken += 1
+        computerThinking = false
         recordID = UUID()
         startedAt = Date()
         game = ChessGame()
@@ -240,6 +305,9 @@ final class GameViewModel: ObservableObject {
         rematchPending = false
         incomingRematch = false
         notice = nil
+        if isComputer && myColor == .black {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.requestComputerMove() }
+        }
     }
 
     // MARK: History
@@ -260,9 +328,10 @@ final class GameViewModel: ObservableObject {
             }
             resultText = game.result.description
         }
-        return GameRecord(id: recordID, date: startedAt, mode: isOnline ? .online : .local,
-                          myName: myName, opponentName: isOnline ? opponentName : nil,
-                          myColor: isOnline ? myColor : nil,
+        let mode: GameRecord.Mode = isOnline ? .online : (isComputer ? .computer : .local)
+        return GameRecord(id: recordID, date: startedAt, mode: mode,
+                          myName: myName, opponentName: playsOneSide ? opponentName : nil,
+                          myColor: playsOneSide ? myColor : nil,
                           moves: game.moves.map(\.uci), san: game.sanMoves,
                           outcome: outcome, resultText: resultText, whiteChances: nil)
     }
@@ -332,7 +401,7 @@ final class ReviewViewModel: ObservableObject {
     var position: Position { game.positions[ply] }
     var pieceIDs: [Int?] { game.pieceIDs[ply] }
     var lastMove: Move? { ply > 0 ? game.moves[ply - 1] : nil }
-    var flipped: Bool { record.mode == .online && record.myColor == .black }
+    var flipped: Bool { record.mode != .local && record.myColor == .black }
 
     var checkSquare: Int? {
         let side = position.sideToMove

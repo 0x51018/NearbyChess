@@ -2,7 +2,7 @@ import Foundation
 
 /// A finished (or abandoned) game kept on the device.
 struct GameRecord: Codable, Identifiable, Hashable {
-    enum Mode: String, Codable { case local, online }
+    enum Mode: String, Codable { case local, online, computer }
     enum Outcome: String, Codable { case whiteWin, blackWin, draw, unfinished }
 
     var id: UUID
@@ -18,10 +18,10 @@ struct GameRecord: Codable, Identifiable, Hashable {
     /// White's expected score (0...1) for each position, index 0 = start. Filled by Stockfish analysis.
     var whiteChances: [Double]?
 
-    var title: String { mode == .online ? "vs \(opponentName ?? "상대")" : "2인 대국" }
+    var title: String { mode == .local ? "2인 대국" : "vs \(opponentName ?? "상대")" }
 
     func name(of color: PieceColor) -> String {
-        guard mode == .online, let myColor else { return color.koreanName }
+        guard mode != .local, let myColor else { return color.koreanName }
         return color == myColor ? myName : (opponentName ?? "상대")
     }
 
@@ -33,7 +33,7 @@ struct GameRecord: Codable, Identifiable, Hashable {
         case .draw: return .draw
         case .whiteWin, .blackWin:
             let winner: PieceColor = outcome == .whiteWin ? .white : .black
-            if mode == .online, let myColor { return winner == myColor ? .win : .loss }
+            if mode != .local, let myColor { return winner == myColor ? .win : .loss }
             return winner == .white ? .whiteWin : .blackWin
         }
     }

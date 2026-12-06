@@ -2,7 +2,7 @@ import Foundation
 
 /// App-level navigation, the nickname, saved games and the shared nearby session.
 final class AppModel: ObservableObject {
-    enum Screen { case menu, lobby, game, history }
+    enum Screen { case menu, lobby, computerSetup, game, history }
 
     @Published var screen: Screen = .menu
     @Published private(set) var peer: PeerSession?
@@ -53,6 +53,14 @@ final class AppModel: ObservableObject {
         begin(GameViewModel())
     }
 
+    func openComputerSetup() {
+        screen = .computerSetup
+    }
+
+    func startComputerGame(level: ComputerLevel, color: PieceColor) {
+        begin(GameViewModel(computer: level, humanColor: color))
+    }
+
     private func begin(_ vm: GameViewModel) {
         vm.onFinished = { [weak self, weak vm] in
             guard let self, let vm else { return }
@@ -90,7 +98,8 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: Automation for simulator checks
-    // -autotest local|host|join|history|review  [-automoves e2e4,g1f3]  [-nickname NAME]
+    // -autotest local|host|join|history|review|computer  [-automoves e2e4,g1f3]  [-nickname NAME]
+    // computer: [-level 1...8] [-color white|black]
 
     private func startAutomationIfRequested() {
         let args = ProcessInfo.processInfo.arguments
@@ -112,6 +121,10 @@ final class AppModel: ObservableObject {
                 self.openLobby()
                 self.peer?.startBrowsing()
             case "history": self.openHistory()
+            case "setup": self.openComputerSetup()
+            case "computer":
+                let level = ComputerLevel.level(Int(value(after: "-level") ?? "3") ?? 3)
+                self.startComputerGame(level: level, color: value(after: "-color") == "black" ? .black : .white)
             case "review":
                 self.openHistory()
                 self.reviewing = self.store.records.first

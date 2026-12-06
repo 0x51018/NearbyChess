@@ -16,7 +16,7 @@ struct GameView: View {
     @State private var confirmExit = false
     @State private var showLog = false
 
-    private var title: String { vm.isOnline ? "vs \(vm.opponentName)" : "2인 대국" }
+    private var title: String { vm.playsOneSide ? "vs \(vm.opponentName)" : "2인 대국" }
 
     var body: some View {
         GeometryReader { geo in
@@ -65,7 +65,7 @@ struct GameView: View {
         }
         .onChange(of: vm.game.result.isOver) { _, over in
             guard over else { return }
-            if let winner = vm.game.result.winner, vm.isOnline {
+            if let winner = vm.game.result.winner, vm.playsOneSide {
                 Feedback.shared.gameEnded(winner == vm.myColor ? .win : .loss)
             } else {
                 Feedback.shared.gameEnded(.neutral)
@@ -132,7 +132,8 @@ struct GameView: View {
         let live = vm.isLive && !vm.game.result.isOver
         return PlayerBar(name: vm.name(of: color), color: color, position: position,
                          isTurn: live && position.sideToMove == color,
-                         inCheck: vm.checkSquare != nil && position.sideToMove == color)
+                         inCheck: vm.checkSquare != nil && position.sideToMove == color,
+                         thinking: vm.computerThinking && color != vm.myColor)
     }
 
     private func boardArea(_ size: CGFloat) -> some View {
@@ -172,7 +173,10 @@ struct GameView: View {
         let over = vm.game.result.isOver
         return HStack(spacing: 0) {
             if over || vm.opponentLeft {
-                if !vm.isOnline {
+                if vm.isComputer {
+                    ToolbarButton(icon: "arrow.clockwise", label: "새 게임") { vm.requestRematch() }
+                    ToolbarButton(icon: "arrow.uturn.backward", label: "무르기", disabled: !vm.canTakeBack) { vm.takeBack() }
+                } else if !vm.isOnline {
                     ToolbarButton(icon: "arrow.clockwise", label: "새 게임") { vm.requestRematch() }
                 } else if !vm.opponentLeft {
                     ToolbarButton(icon: "arrow.clockwise", label: vm.rematchPending ? "대기 중" : "재대국",
@@ -181,8 +185,12 @@ struct GameView: View {
                 ToolbarButton(icon: "chart.xyaxis.line", label: "분석") { model.review(vm) }
             } else {
                 ToolbarButton(icon: "flag", label: "기권") { confirmResign = true }
-                ToolbarButton(icon: "equal.square", label: vm.drawOfferPending ? "제안함" : "무승부",
-                              disabled: vm.drawOfferPending) { vm.offerDraw() }
+                if vm.isComputer {
+                    ToolbarButton(icon: "arrow.uturn.backward", label: "무르기", disabled: !vm.canTakeBack) { vm.takeBack() }
+                } else {
+                    ToolbarButton(icon: "equal.square", label: vm.drawOfferPending ? "제안함" : "무승부",
+                                  disabled: vm.drawOfferPending) { vm.offerDraw() }
+                }
             }
             ToolbarButton(icon: "chevron.left", label: "이전", disabled: vm.shownPly == 0) { vm.stepBack() }
             ToolbarButton(icon: "chevron.right", label: "다음", disabled: vm.isLive) { vm.stepForward() }
@@ -242,7 +250,14 @@ struct GameOverCard: View {
             Text(vm.gameOverTitle).font(.title2.bold()).foregroundStyle(Theme.text)
             Text(vm.game.result.description).font(.subheadline).foregroundStyle(Theme.secondaryText)
             VStack(spacing: 6) {
-                if !vm.isOnline {
+                if vm.isComputer {
+                    Button("새 게임") { vm.requestRematch() }
+                        .buttonStyle(ChunkyButtonStyle(height: 46))
+                    if vm.canTakeBack {
+                        Button("한 수 무르기") { vm.takeBack() }
+                            .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 46))
+                    }
+                } else if !vm.isOnline {
                     Button("새 게임") { vm.requestRematch() }
                         .buttonStyle(ChunkyButtonStyle(height: 46))
                 } else if !vm.opponentLeft {

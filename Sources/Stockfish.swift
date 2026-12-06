@@ -89,6 +89,7 @@ final class Stockfish {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
+            self.send("setoption name Skill Level value 20")
             self.send("ucinewgame")
             self.send("isready")
             _ = self.waitFor("readyok", timeout: 30)
@@ -111,5 +112,62 @@ final class Stockfish {
             }
             DispatchQueue.main.async { completion(chances) }
         }
+    }
+
+    /// Picks a move at the given strength (for playing against the computer), on the main queue.
+    func bestMove(fen: String, level: ComputerLevel, completion: @escaping (Move?) -> Void) {
+        queue.async {
+            guard self.startIfNeeded() else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            self.send("setoption name Skill Level value \(level.skill)")
+            self.send("position fen \(fen)")
+            if let depth = level.depth {
+                self.send("go depth \(depth)")
+            } else {
+                self.send("go movetime \(level.movetime)")
+            }
+            var move: Move?
+            while let line = self.nextLine(timeout: 20) {
+                if line.hasPrefix("bestmove") {
+                    let tokens = line.split(separator: " ")
+                    if tokens.count > 1 { move = Move(uci: String(tokens[1])) }
+                    break
+                }
+            }
+            DispatchQueue.main.async { completion(move) }
+        }
+    }
+}
+
+/// Playing strength presets: Stockfish skill level plus a search limit.
+struct ComputerLevel: Equatable {
+    let number: Int
+    let name: String
+    let skill: Int
+    let depth: Int?
+    let movetime: Int
+
+    static let all: [ComputerLevel] = [
+        ComputerLevel(number: 1, name: "입문", skill: 0, depth: 1, movetime: 0),
+        ComputerLevel(number: 2, name: "초급", skill: 2, depth: 2, movetime: 0),
+        ComputerLevel(number: 3, name: "초중급", skill: 5, depth: 4, movetime: 0),
+        ComputerLevel(number: 4, name: "중급", skill: 8, depth: 6, movetime: 0),
+        ComputerLevel(number: 5, name: "중상급", skill: 11, depth: 8, movetime: 0),
+        ComputerLevel(number: 6, name: "상급", skill: 14, depth: 10, movetime: 0),
+        ComputerLevel(number: 7, name: "고수", skill: 17, depth: nil, movetime: 500),
+        ComputerLevel(number: 8, name: "최강", skill: 20, depth: nil, movetime: 1000),
+    ]
+
+    static func level(_ number: Int) -> ComputerLevel {
+        all[max(1, min(number, all.count)) - 1]
+    }
+
+    var opponentName: String { "Stockfish Lv.\(number)" }
+
+    var detail: String {
+        let limit = depth.map { "탐색 깊이 \($0)" } ?? "수당 \(Double(movetime) / 1000)초"
+        return "실력 \(skill)/20 · \(limit)"
     }
 }

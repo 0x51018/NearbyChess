@@ -286,6 +286,7 @@ struct PlayerBar: View {
     let position: Position
     var isTurn = false
     var inCheck = false
+    var thinking = false
 
     var body: some View {
         let captured = position.captured(by: color)
@@ -331,8 +332,13 @@ struct PlayerBar: View {
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
             } else if isTurn {
                 HStack(spacing: 6) {
-                    Circle().fill(Theme.green).frame(width: 8, height: 8)
-                    Text("차례")
+                    if thinking {
+                        ProgressView().controlSize(.mini).tint(Theme.surface)
+                        Text("생각 중")
+                    } else {
+                        Circle().fill(Theme.green).frame(width: 8, height: 8)
+                        Text("차례")
+                    }
                 }
                 .foregroundStyle(Theme.surface)
                 .padding(.horizontal, 12)
@@ -342,7 +348,7 @@ struct PlayerBar: View {
             }
         }
         .font(.subheadline.weight(.bold))
-        .frame(width: 80, height: 32, alignment: .trailing)
+        .frame(width: 96, height: 32, alignment: .trailing)
         .animation(.easeOut(duration: 0.15), value: inCheck)
         .animation(.easeOut(duration: 0.15), value: isTurn)
     }

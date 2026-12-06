@@ -24,6 +24,8 @@ struct RootView: View {
                 MenuView(store: model.store)
             case .lobby:
                 if let peer = model.peer { LobbyView(peer: peer) }
+            case .computerSetup:
+                ComputerSetupView()
             case .game:
                 if let game = model.game { GameView(vm: game) }
             case .history:
@@ -89,6 +91,12 @@ struct MenuView: View {
                                         subtitle: "Wi-Fi로 가까운 기기와 연결")
                     }
                     .buttonStyle(ChunkyButtonStyle(kind: .primary, height: 74))
+
+                    Button { model.openComputerSetup() } label: {
+                        MenuButtonLabel(icon: "cpu", title: "Stockfish와 대국",
+                                        subtitle: "8단계 난이도 · 기기 안에서 실행")
+                    }
+                    .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 74))
 
                     Button { model.startLocalGame() } label: {
                         MenuButtonLabel(icon: "person.2.fill", title: "한 기기에서 2인 대국",
@@ -202,26 +210,6 @@ struct LobbyView: View {
     @ObservedObject var peer: PeerSession
     @State private var colorChoice: ColorChoice = .white
 
-    enum ColorChoice: CaseIterable, Identifiable {
-        case white, random, black
-        var id: Self { self }
-        var label: String {
-            switch self {
-            case .white: return "백 (선공)"
-            case .random: return "무작위"
-            case .black: return "흑"
-            }
-        }
-    }
-
-    private var resolvedColor: PieceColor {
-        switch colorChoice {
-        case .white: return .white
-        case .black: return .black
-        case .random: return Bool.random() ? .white : .black
-        }
-    }
-
     private var isConnecting: Bool {
         if case .connecting = peer.status { return true }
         return false
@@ -270,27 +258,8 @@ struct LobbyView: View {
                 Button("방 닫기") { peer.cancelHosting() }
                     .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 46))
             } else {
-                HStack(spacing: 10) {
-                    ForEach(ColorChoice.allCases) { choice in
-                        Button { colorChoice = choice } label: {
-                            VStack(spacing: 6) {
-                                switch choice {
-                                case .white: PieceView(piece: Piece(type: .king, color: .white), size: 34)
-                                case .black: PieceView(piece: Piece(type: .king, color: .black), size: 34)
-                                case .random: Image(systemName: "shuffle").font(.system(size: 22, weight: .bold))
-                                        .frame(height: 40).foregroundStyle(Theme.secondaryText)
-                                }
-                                Text(choice.label).font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 80)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.raised))
-                            .overlay(RoundedRectangle(cornerRadius: 10)
-                                .stroke(colorChoice == choice ? Theme.green : Color.clear, lineWidth: 2.5))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                Button("방 열기") { peer.host(as: resolvedColor) }
+                ColorChoicePicker(selection: $colorChoice)
+                Button("방 열기") { peer.host(as: colorChoice.resolve()) }
                     .buttonStyle(ChunkyButtonStyle())
                     .disabled(isConnecting)
             }
@@ -354,6 +323,120 @@ struct ConnectionLogView: View {
                 Text("연결 기록").font(.subheadline).foregroundStyle(Theme.secondaryText)
             }
             .tint(Theme.secondaryText)
+        }
+    }
+}
+
+// MARK: - Shared pieces
+
+enum ColorChoice: String, CaseIterable, Identifiable {
+    case white, random, black
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .white: return "백 (선공)"
+        case .random: return "무작위"
+        case .black: return "흑"
+        }
+    }
+
+    func resolve() -> PieceColor {
+        switch self {
+        case .white: return .white
+        case .black: return .black
+        case .random: return Bool.random() ? .white : .black
+        }
+    }
+}
+
+struct ColorChoicePicker: View {
+    @Binding var selection: ColorChoice
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(ColorChoice.allCases) { choice in
+                Button { selection = choice } label: {
+                    VStack(spacing: 6) {
+                        switch choice {
+                        case .white: PieceView(piece: Piece(type: .king, color: .white), size: 34)
+                        case .black: PieceView(piece: Piece(type: .king, color: .black), size: 34)
+                        case .random: Image(systemName: "shuffle").font(.system(size: 22, weight: .bold))
+                                .frame(height: 40).foregroundStyle(Theme.secondaryText)
+                        }
+                        Text(choice.label).font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 80)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.raised))
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .stroke(selection == choice ? Theme.green : Color.clear, lineWidth: 2.5))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: - Computer setup
+
+struct ComputerSetupView: View {
+    @EnvironmentObject private var model: AppModel
+    @AppStorage("computerLevel") private var levelNumber = 3
+    @AppStorage("computerColor") private var colorChoice: ColorChoice = .white
+
+    private var level: ComputerLevel { ComputerLevel.level(levelNumber) }
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(title: "Stockfish와 대국") { model.backToMenu() }
+            ScrollView {
+                VStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("난이도").font(.headline).foregroundStyle(Theme.text)
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            ForEach(ComputerLevel.all, id: \.number) { item in
+                                Button { levelNumber = item.number } label: {
+                                    VStack(spacing: 4) {
+                                        Text("\(item.number)").font(.title2.weight(.bold))
+                                        Text(item.name).font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(levelNumber == item.number ? Color.white : Theme.secondaryText)
+                                    .frame(maxWidth: .infinity, minHeight: 62)
+                                    .background(RoundedRectangle(cornerRadius: 10)
+                                        .fill(levelNumber == item.number ? Theme.green : Theme.raised))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            Image(systemName: "cpu").foregroundStyle(Theme.green)
+                            Text("레벨 \(level.number) · \(level.name)").foregroundStyle(Theme.text)
+                            Spacer()
+                            Text(level.detail).font(.caption).foregroundStyle(Theme.mutedText)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .card()
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("내 기물 색").font(.headline).foregroundStyle(Theme.text)
+                        ColorChoicePicker(selection: $colorChoice)
+                    }
+                    .card()
+
+                    Button("대국 시작") { model.startComputerGame(level: level, color: colorChoice.resolve()) }
+                        .buttonStyle(ChunkyButtonStyle())
+
+                    Text("Stockfish는 기기 안에서 실행됩니다. 대국 중 ‘무르기’로 마지막 수를 되돌릴 수 있습니다.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.mutedText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(16)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+            }
         }
     }
 }
