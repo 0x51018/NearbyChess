@@ -508,6 +508,8 @@ enum GameResult: Equatable {
     case resignation(winner: PieceColor)
     case agreedDraw
     case timeout(winner: PieceColor)
+    /// The other player deliberately left a nearby game.
+    case abandoned(winner: PieceColor)
     /// Flag fell, but the opponent has no mating material.
     case timeoutDraw
 
@@ -515,7 +517,7 @@ enum GameResult: Equatable {
 
     var winner: PieceColor? {
         switch self {
-        case .checkmate(let w), .resignation(let w), .timeout(let w): return w
+        case .checkmate(let w), .resignation(let w), .timeout(let w), .abandoned(let w): return w
         default: return nil
         }
     }
@@ -532,6 +534,7 @@ enum GameResult: Equatable {
         case .agreedDraw: return "합의 무승부"
         case .timeout(let w): return "시간 초과 · \(w.koreanName) 승리"
         case .timeoutDraw: return "시간 초과 · 기물 부족 무승부"
+        case .abandoned(let w): return "\(w.opposite.koreanName) 대국 나감 · \(w.koreanName) 승리"
         }
     }
 }
@@ -662,6 +665,12 @@ struct ChessGame {
     mutating func flag(_ color: PieceColor) {
         guard !result.isOver else { return }
         result = position.hasMatingMaterial(color.opposite) ? .timeout(winner: color.opposite) : .timeoutDraw
+    }
+
+    /// `color` left the game on purpose: counted as a loss.
+    mutating func abandon(_ color: PieceColor) {
+        guard !result.isOver else { return }
+        result = .abandoned(winner: color.opposite)
     }
 
     mutating func agreeDraw() {

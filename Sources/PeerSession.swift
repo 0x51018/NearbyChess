@@ -6,6 +6,8 @@ struct NetMessage: Codable {
     enum Kind: String, Codable {
         case start, move, resign, drawOffer, drawAccept, drawDecline
         case rematchRequest, rematchAccept, rematchDecline, flag
+        /// The sender pressed "leave": a deliberate forfeit, so the receiver must not try to reconnect.
+        case leave
         /// After a reconnection: the sender's move list and own clock, to line both games up again.
         case resume
     }
@@ -80,6 +82,8 @@ final class PeerSession: NSObject, ObservableObject {
     private(set) var opponentDeviceID: String?
     private var opponentName = ""
     private var reconnectTimer: Timer?
+    /// The opponent left on purpose; a later disconnect is final.
+    private var opponentQuit = false
 
     var onGameStart: ((_ color: PieceColor, _ opponent: String, _ timeControl: TimeControl, _ opponentDeviceID: String?) -> Void)?
     var onMessage: ((NetMessage) -> Void)?
@@ -292,7 +296,11 @@ extension PeerSession: MCSessionDelegate {
                 }
             case .notConnected:
                 if case .reconnecting = self.status { return }
-                if self.gameStarted {
+                if self.gameStarted && self.opponentQuit {
+                    self.status = .idle
+                    self.record("상대가 대국을 나감")
+                    self.onDisconnect?()
+                } else if self.gameStarted {
                     self.onDisconnect?()
                     self.beginReconnecting()
                 } else if case .connecting = self.status {
@@ -330,6 +338,7 @@ extension PeerSession: MCSessionDelegate {
                 let control = message.timeControl.flatMap(TimeControl.init(id:)) ?? .unlimited
                 self.onGameStart?(color, peerID.displayName, control, message.deviceID)
             } else {
+                if message.kind == .leave { self.opponentQuit = true }
                 self.onMessage?(message)
             }
         }

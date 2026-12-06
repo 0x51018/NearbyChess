@@ -38,7 +38,7 @@ struct GameView: View {
             Button("나가기", role: .destructive) { model.backToMenu() }
             Button("취소", role: .cancel) {}
         } message: {
-            Text("진행 중인 대국은 ‘중단’으로 기록됩니다.")
+            Text(vm.isOnline ? "기권패로 기록되고 상대에게도 나갔다고 알려집니다." : "진행 중인 대국은 ‘중단’으로 기록됩니다.")
         }
         .alert("무승부 제안", isPresented: $vm.incomingDrawOffer) {
             Button("수락") { vm.respondToDraw(accept: true) }
@@ -172,7 +172,7 @@ struct GameView: View {
                   rotateBlackPieces: vm.faceToFace)
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
-                    if vm.opponentLeft {
+                    if vm.opponentLeft && !vm.game.result.isOver {
                         Button { showLog = true } label: {
                             Banner(text: "연결이 끊겼습니다 · 다시 연결하는 중…", icon: "wifi.exclamationmark", tint: Theme.orange)
                         }
@@ -259,7 +259,7 @@ struct GameView: View {
     }
 
     private func exitTapped() {
-        if vm.isOnline && !vm.game.result.isOver && !vm.opponentLeft && vm.game.ply > 0 {
+        if vm.isOnline && !vm.game.result.isOver && !vm.opponentLeft {
             confirmExit = true
         } else {
             model.backToMenu()
@@ -282,7 +282,7 @@ struct GameOverCard: View {
             }
             .padding(.bottom, -20)
             Text(vm.gameOverTitle).font(.title2.bold()).foregroundStyle(Theme.text)
-            Text(vm.game.result.description).font(.subheadline).foregroundStyle(Theme.secondaryText)
+            Text(vm.resultDetail).font(.subheadline).foregroundStyle(Theme.secondaryText)
             VStack(spacing: 6) {
                 if vm.isComputer {
                     Button("새 게임") { vm.requestRematch() }

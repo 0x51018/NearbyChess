@@ -108,5 +108,9 @@ lone.flag(.black)
 check(lone.result == .timeoutDraw, "flag fall is a draw when the opponent has a bare king")
 check(Position(fen: "8/8/8/4k3/8/8/8/2BNK3 w - - 0 1")!.hasMatingMaterial(.white), "B+N counts as mating material")
 
+var abandoned = ChessGame()
+abandoned.abandon(.white)
+check(abandoned.result == .abandoned(winner: .black) && abandoned.result.winner == .black, "leaving counts as a loss")
+
 print(failures == 0 ? "ENGINE_TESTS_PASS" : "ENGINE_TESTS_FAIL (\(failures))")
 exit(failures == 0 ? 0 : 1)

@@ -87,11 +87,19 @@ final class AppModel: ObservableObject {
     }
 
     func backToMenu() {
-        if let game { save(game) }
-        peer?.stop()
+        if let game {
+            game.leave()  // nearby game still in progress: forfeit and tell the opponent
+            save(game)
+        }
+        let leaving = peer
         peer = nil
         game = nil
         screen = .menu
+        // Give the "leave" message a moment to go out before the session is torn down.
+        if let leaving {
+            leaving.onMessage = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { leaving.stop() }
+        }
     }
 
     /// Saves the current game and opens it for review.

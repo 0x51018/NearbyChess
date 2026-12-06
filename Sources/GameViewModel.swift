@@ -380,6 +380,21 @@ final class GameViewModel: ObservableObject {
         if isOnline { peer?.send(NetMessage(kind: .resign)) }
     }
 
+    /// Pressing "leave" in a nearby game is a forfeit: lose here and tell the opponent.
+    func leave() {
+        guard isOnline, !game.result.isOver, !opponentLeft else { return }
+        game.abandon(myColor)
+        peer?.send(NetMessage(kind: .leave))
+    }
+
+    /// Result line for the game-over card, worded from this player's side where it matters.
+    var resultDetail: String {
+        if case .abandoned(let winner) = game.result, playsOneSide {
+            return winner == myColor ? "상대가 대국을 나갔습니다" : "대국을 나갔습니다"
+        }
+        return game.result.description
+    }
+
     func offerDraw() {
         guard !game.result.isOver else { return }
         if isOnline {
@@ -517,6 +532,8 @@ final class GameViewModel: ObservableObject {
             applyFlag(myColor.opposite)
         case .resume:
             resume(with: message)
+        case .leave:
+            game.abandon(myColor.opposite)
         case .resign:
             game.resign(myColor.opposite)
         case .drawOffer:
