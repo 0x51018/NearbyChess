@@ -14,6 +14,7 @@ final class AppModel: ObservableObject {
     }
 
     let store = GameStore()
+    let knownPlayers = KnownPlayers()
 
     private static let nicknameKey = "nickname"
     private var autoTimer: Timer?
@@ -41,9 +42,11 @@ final class AppModel: ObservableObject {
     func openLobby() {
         peer?.stop()
         let session = PeerSession(displayName: displayName)
-        session.onGameStart = { [weak self, weak session] color, opponent, control in
+        session.onGameStart = { [weak self, weak session] color, opponent, control, deviceID in
             guard let self, let session else { return }
-            self.begin(GameViewModel(myColor: color, opponentName: opponent, peer: session, timeControl: control))
+            if let deviceID { self.knownPlayers.saw(deviceID, name: opponent) }
+            self.begin(GameViewModel(myColor: color, opponentName: opponent, peer: session,
+                                     timeControl: control, opponentDeviceID: deviceID))
         }
         peer = session
         screen = .lobby
@@ -93,7 +96,7 @@ final class AppModel: ObservableObject {
     /// Saves the current game and opens it for review.
     func review(_ vm: GameViewModel) {
         save(vm)
-        reviewing = store.record(vm.recordID)
+        reviewing = store.record(vm.recordID)?.resolvingNames(knownPlayers)
     }
 
     /// Called when the app goes to the background, so a killed app keeps the game in the history.
@@ -115,6 +118,7 @@ final class AppModel: ObservableObject {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
             return args[i + 1]
         }
+        if args.contains("-seedhistory") { seedHistoryForScreenshots() }
         guard let role = value(after: "-autotest") else { return }
         if let name = value(after: "-nickname") { nickname = name }
         autoMoves = (value(after: "-automoves") ?? "").split(separator: ",").compactMap { Move(uci: String($0)) }
@@ -137,13 +141,29 @@ final class AppModel: ObservableObject {
                                        timeControl: value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited)
             case "review":
                 self.openHistory()
-                self.reviewing = self.store.records.first
+                self.reviewing = self.store.records.first?.resolvingNames(self.knownPlayers)
             default: return
             }
             self.autoTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
                 self?.automationTick(role: role)
             }
         }
+    }
+
+    /// Sample nearby games for checking the history screens in the simulator (launch argument only).
+    private func seedHistoryForScreenshots() {
+        let opponent = "SIM-DEVICE-1"
+        func game(_ name: String, _ outcome: GameRecord.Outcome, _ color: PieceColor, daysAgo: Double) -> GameRecord {
+            GameRecord(id: UUID(), date: Date().addingTimeInterval(-daysAgo * 86_400), mode: .online, myName: displayName,
+                       opponentName: name, myColor: color, moves: ["e2e4", "e7e5", "g1f3"], san: ["e4", "e5", "Nf3"],
+                       outcome: outcome, resultText: outcome == .draw ? "합의 무승부" : "기권",
+                       timeControl: "3분 | 2", opponentDeviceID: opponent)
+        }
+        store.upsert(game("철수", .whiteWin, .white, daysAgo: 3))
+        store.upsert(game("철수", .whiteWin, .black, daysAgo: 2))
+        store.upsert(game("영희", .draw, .white, daysAgo: 1))
+        knownPlayers.saw(opponent, name: "철수")
+        knownPlayers.saw(opponent, name: "영희")
     }
 
     private func automationTick(role: String) {

@@ -19,8 +19,34 @@ struct GameRecord: Codable, Identifiable, Hashable {
     var whiteChances: [Double]?
     /// e.g. "3분 | 2"; nil for untimed games.
     var timeControl: String? = nil
+    /// Nearby opponent's persistent device ID, so renamed players are still recognised.
+    var opponentDeviceID: String? = nil
+    /// Display only: the opponent's name at the time, when it differs from their current name.
+    var formerOpponentName: String? = nil
 
-    var title: String { mode == .local ? "2인 대국" : "vs \(opponentName ?? "상대")" }
+    /// Copy with the opponent shown under their latest known nickname.
+    func resolvingNames(_ known: KnownPlayers) -> GameRecord {
+        guard mode == .online, let latest = known.name(for: opponentDeviceID), latest != opponentName else { return self }
+        var copy = self
+        copy.formerOpponentName = opponentName
+        copy.opponentName = latest
+        return copy
+    }
+
+    /// Groups games by opponent: device ID when known, otherwise the name.
+    var opponentKey: String? {
+        switch mode {
+        case .local: return nil
+        case .computer: return "sf:\(opponentName ?? "")"
+        case .online: return opponentDeviceID.map { "id:\($0)" } ?? "name:\(opponentName ?? "")"
+        }
+    }
+
+    var title: String {
+        guard mode != .local else { return "2인 대국" }
+        let base = "vs \(opponentName ?? "상대")"
+        return formerOpponentName.map { "\(base) (당시: \($0))" } ?? base
+    }
 
     func name(of color: PieceColor) -> String {
         guard mode != .local, let myColor else { return color.koreanName }

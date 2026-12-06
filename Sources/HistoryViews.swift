@@ -3,6 +3,14 @@ import SwiftUI
 struct HistoryView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var store: GameStore
+    @ObservedObject var known: KnownPlayers
+    @State private var tab: Tab = ProcessInfo.processInfo.arguments.contains("-opponents") ? .opponents : .games
+    /// Opponent key the game list is filtered to.
+    @State private var filter: String?
+
+    enum Tab: String, CaseIterable { case games = "대국", opponents = "상대별" }
+
+    private var records: [GameRecord] { store.records.map { $0.resolvingNames(known) } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,21 +27,141 @@ struct HistoryView: View {
                 }
                 Spacer()
             } else {
-                List {
-                    ForEach(store.records) { record in
-                        Button { model.reviewing = record } label: { HistoryRow(record: record) }
-                            .listRowBackground(Theme.surface)
-                    }
-                    .onDelete { offsets in
-                        offsets.map { store.records[$0].id }.forEach(store.delete)
-                    }
+                Picker("보기", selection: $tab) {
+                    ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
                 .frame(maxWidth: 640)
+                switch tab {
+                case .games: gameList
+                case .opponents: opponentList
+                }
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var gameList: some View {
+        let shown = filter.map { key in records.filter { $0.opponentKey == key } } ?? records
+        return List {
+            if let filter, let name = shown.first?.opponentName {
+                Button { self.filter = nil } label: {
+                    HStack {
+                        Label("상대: \(name)", systemImage: "line.3.horizontal.decrease.circle.fill")
+                            .foregroundStyle(Theme.green)
+                        Spacer()
+                        Text("전체 보기").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                    }
+                }
+                .listRowBackground(Theme.surface)
+                .id(filter)
+            }
+            ForEach(shown) { record in
+                Button { model.reviewing = record } label: { HistoryRow(record: record) }
+                    .listRowBackground(Theme.surface)
+            }
+            .onDelete { offsets in
+                offsets.map { shown[$0].id }.forEach(store.delete)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: 640)
+    }
+
+    private var opponentList: some View {
+        let summaries = OpponentSummary.make(from: records)
+        return List {
+            if summaries.isEmpty {
+                Text("근처 대국이나 Stockfish 대국을 두면 상대별 전적이 표시됩니다.")
+                    .font(.footnote).foregroundStyle(Theme.mutedText)
+                    .listRowBackground(Theme.surface)
+            }
+            ForEach(summaries) { summary in
+                Button {
+                    filter = summary.id
+                    tab = .games
+                } label: {
+                    OpponentRow(summary: summary, known: known)
+                }
+                .listRowBackground(Theme.surface)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: 640)
+    }
+}
+
+/// Win/draw/loss tally against one opponent.
+struct OpponentSummary: Identifiable {
+    let id: String
+    let name: String
+    let isComputer: Bool
+    let deviceID: String?
+    var wins = 0, draws = 0, losses = 0, unfinished = 0
+    var lastDate: Date
+
+    var games: Int { wins + draws + losses + unfinished }
+
+    static func make(from records: [GameRecord]) -> [OpponentSummary] {
+        var byKey: [String: OpponentSummary] = [:]
+        for record in records {
+            guard let key = record.opponentKey else { continue }
+            var summary = byKey[key] ?? OpponentSummary(id: key, name: record.opponentName ?? "상대",
+                                                        isComputer: record.mode == .computer,
+                                                        deviceID: record.opponentDeviceID, lastDate: record.date)
+            switch record.badge {
+            case .win: summary.wins += 1
+            case .loss: summary.losses += 1
+            case .draw: summary.draws += 1
+            default: summary.unfinished += 1
+            }
+            summary.lastDate = max(summary.lastDate, record.date)
+            byKey[key] = summary
+        }
+        return byKey.values.sorted { $0.lastDate > $1.lastDate }
+    }
+}
+
+struct OpponentRow: View {
+    let summary: OpponentSummary
+    @ObservedObject var known: KnownPlayers
+
+    var body: some View {
+        let former = summary.deviceID.flatMap { known.players[$0]?.previousNames } ?? []
+        HStack(spacing: 12) {
+            if summary.isComputer {
+                RoundedRectangle(cornerRadius: 8).fill(Theme.raised).frame(width: 40, height: 40)
+                    .overlay(Image(systemName: "cpu").foregroundStyle(Theme.green))
+            } else {
+                Avatar(name: summary.name, color: .black, size: 40)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(summary.name).font(.headline).foregroundStyle(Theme.text)
+                Text(former.isEmpty ? "\(summary.games)판" : "\(summary.games)판 · 이전 이름: \(former.joined(separator: ", "))")
+                    .font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+            }
+            Spacer()
+            HStack(spacing: 6) {
+                tally(summary.wins, "승", Theme.green)
+                tally(summary.draws, "무", Color(hex: 0x7A7876))
+                tally(summary.losses, "패", Theme.red)
+            }
+            Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.mutedText)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+
+    private func tally(_ count: Int, _ label: String, _ color: Color) -> some View {
+        VStack(spacing: 1) {
+            Text("\(count)").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(color)
+            Text(label).font(.caption2).foregroundStyle(Theme.mutedText)
+        }
+        .frame(width: 26)
     }
 }
 

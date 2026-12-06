@@ -12,6 +12,8 @@ final class GameViewModel: ObservableObject {
     /// Set when playing against Stockfish.
     let computerLevel: ComputerLevel?
     let opponentName: String
+    /// Nearby opponent's persistent device ID (nil for older builds and non-nearby games).
+    let opponentDeviceID: String?
     let timeControl: TimeControl
     private weak var peer: PeerSession?
 
@@ -59,6 +61,7 @@ final class GameViewModel: ObservableObject {
         isOnline = false
         computerLevel = nil
         opponentName = ""
+        opponentDeviceID = nil
         myColor = .white
         self.timeControl = timeControl
         clock = ChessClock(timeControl)
@@ -69,6 +72,7 @@ final class GameViewModel: ObservableObject {
         isOnline = false
         computerLevel = level
         opponentName = level.opponentName
+        opponentDeviceID = nil
         myColor = humanColor
         self.timeControl = timeControl
         clock = ChessClock(timeControl)
@@ -78,9 +82,11 @@ final class GameViewModel: ObservableObject {
     }
 
     /// Game against a nearby device.
-    init(myColor: PieceColor, opponentName: String, peer: PeerSession, timeControl: TimeControl = .unlimited) {
+    init(myColor: PieceColor, opponentName: String, peer: PeerSession, timeControl: TimeControl = .unlimited,
+         opponentDeviceID: String? = nil) {
         isOnline = true
         computerLevel = nil
+        self.opponentDeviceID = opponentDeviceID
         self.myColor = myColor
         self.timeControl = timeControl
         clock = ChessClock(timeControl)
@@ -88,6 +94,7 @@ final class GameViewModel: ObservableObject {
         self.peer = peer
         peer.onMessage = { [weak self] in self?.handle($0) }
         peer.onDisconnect = { [weak self] in self?.opponentLeft = true }
+        peer.onReconnect = { [weak self] in self?.sendResume() }
     }
 
     deinit { flagTimer?.invalidate() }
@@ -418,7 +425,33 @@ final class GameViewModel: ObservableObject {
                           myColor: playsOneSide ? myColor : nil,
                           moves: game.moves.map(\.uci), san: game.sanMoves,
                           outcome: outcome, resultText: resultText, whiteChances: nil,
-                          timeControl: timeControl.isTimed ? timeControl.label : nil)
+                          timeControl: timeControl.isTimed ? timeControl.label : nil,
+                          opponentDeviceID: opponentDeviceID)
+    }
+
+    // MARK: Reconnection
+
+    /// After the link comes back, tell the opponent where this device thinks the game is.
+    private func sendResume() {
+        let mine = isTimed ? clock.remaining(myColor) : nil
+        peer?.send(NetMessage(kind: .resume, clock: mine, moves: game.moves.map(\.uci)))
+    }
+
+    /// Lines the two games up: whichever move list is longer wins if the other is a prefix of it.
+    private func resume(with message: NetMessage) {
+        let theirs = message.moves ?? []
+        let mine = game.moves.map(\.uci)
+        if theirs.count > mine.count && Array(theirs.prefix(mine.count)) == mine {
+            for uci in theirs[mine.count...] {
+                guard let move = Move(uci: uci), game.play(move) else { break }
+            }
+        } else if !(theirs.count <= mine.count && Array(mine.prefix(theirs.count)) == theirs) {
+            notice = "두 기기의 기보가 달라 이어서 둘 수 없습니다. 새 대국을 시작해 주세요."
+            return
+        }
+        if isTimed, let left = message.clock { clock.set(myColor.opposite, left) }
+        opponentLeft = false
+        notice = "다시 연결되었습니다."
     }
 
     // MARK: Network
@@ -437,6 +470,8 @@ final class GameViewModel: ObservableObject {
             incomingDrawOffer = false
         case .flag:
             applyFlag(myColor.opposite)
+        case .resume:
+            resume(with: message)
         case .resign:
             game.resign(myColor.opposite)
         case .drawOffer:

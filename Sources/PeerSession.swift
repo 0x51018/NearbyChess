@@ -4,8 +4,13 @@ import MultipeerConnectivity
 /// Messages exchanged between the two devices. Every message is JSON over a reliable MCSession channel.
 struct NetMessage: Codable {
     enum Kind: String, Codable {
-        case start, move, resign, drawOffer, drawAccept, drawDecline, rematchRequest, rematchAccept, rematchDecline, flag
+        case start, move, resign, drawOffer, drawAccept, drawDecline
+        case rematchRequest, rematchAccept, rematchDecline, flag
+        /// After a reconnection: the sender's move list and own clock, to line both games up again.
+        case resume
     }
+
+    static let protocolVersion = 2
 
     var kind: Kind
     var move: Move?
@@ -13,21 +18,35 @@ struct NetMessage: Codable {
     var color: PieceColor?
     /// Time-control id ("180+2") in `start`.
     var timeControl: String?
-    /// Mover's remaining seconds after a `move` (incl. increment), so both clocks agree.
+    /// Sender's own remaining seconds (after a `move`, incl. increment; or in `resume`).
     var clock: Double?
+    /// Sender's device ID (in `start`).
+    var deviceID: String?
+    /// Full move list in UCI (in `resume`).
+    var moves: [String]?
+    var version: Int?
 
-    init(kind: Kind, move: Move? = nil, ply: Int? = nil, color: PieceColor? = nil,
-         timeControl: String? = nil, clock: Double? = nil) {
+    init(kind: Kind, move: Move? = nil, ply: Int? = nil, color: PieceColor? = nil, timeControl: String? = nil,
+         clock: Double? = nil, deviceID: String? = nil, moves: [String]? = nil) {
         self.kind = kind
         self.move = move
         self.ply = ply
         self.color = color
         self.timeControl = timeControl
         self.clock = clock
+        self.deviceID = deviceID
+        self.moves = moves
+        version = Self.protocolVersion
     }
 }
 
-/// Nearby discovery and connection over Bluetooth / peer-to-peer Wi-Fi (no router or internet needed).
+/// Sent as the invitation context when joining, so the host knows who is asking before accepting.
+private struct JoinRequest: Codable {
+    var deviceID: String
+    var version: Int
+}
+
+/// Nearby discovery and connection over peer-to-peer Wi-Fi (no router or internet needed).
 /// All published state is mutated on the main queue.
 final class PeerSession: NSObject, ObservableObject {
     static let serviceType = "nearbychess"
@@ -38,33 +57,47 @@ final class PeerSession: NSObject, ObservableObject {
         case browsing
         case connecting(String)
         case connected(String)
+        /// The game's connection dropped; trying to reach the same opponent again.
+        case reconnecting(String)
     }
 
     @Published private(set) var status: Status = .idle
     @Published private(set) var foundPeers: [MCPeerID] = []
     @Published var lastError: String?
-    /// Recent connection events, shown in the lobby to diagnose failures on real devices.
+    /// Recent connection events, shown in the lobby and after a disconnect.
     @Published private(set) var log: [String] = []
 
     let myPeerID: MCPeerID
-    private let session: MCSession
+    private var session: MCSession
     private var advertiser: MCNearbyServiceAdvertiser?
     private var browser: MCNearbyServiceBrowser?
     private var hostColor: PieceColor = .white
     private var hostTimeControl: TimeControl = .unlimited
     private var isHost = false
     private var gameStarted = false
+    /// Device IDs announced in discovery info / invitations, by peer.
+    private var deviceIDs: [MCPeerID: String] = [:]
+    private(set) var opponentDeviceID: String?
+    private var opponentName = ""
+    private var reconnectTimer: Timer?
 
-    var onGameStart: ((PieceColor, String, TimeControl) -> Void)?
+    var onGameStart: ((_ color: PieceColor, _ opponent: String, _ timeControl: TimeControl, _ opponentDeviceID: String?) -> Void)?
     var onMessage: ((NetMessage) -> Void)?
     var onDisconnect: (() -> Void)?
+    var onReconnect: (() -> Void)?
 
     init(displayName: String) {
         myPeerID = Self.storedPeerID(displayName: displayName)
-        // Moves are not sensitive; unencrypted sessions avoid DTLS negotiation failures between devices.
-        session = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .none)
+        session = Self.makeSession(myPeerID)
         super.init()
         session.delegate = self
+    }
+
+    deinit { reconnectTimer?.invalidate() }
+
+    /// Moves are not sensitive; unencrypted sessions avoid DTLS negotiation failures between devices.
+    private static func makeSession(_ peer: MCPeerID) -> MCSession {
+        MCSession(peer: peer, securityIdentity: nil, encryptionPreference: .none)
     }
 
     /// Reuse the same MCPeerID for the same name across launches, as Apple recommends.
@@ -87,7 +120,7 @@ final class PeerSession: NSObject, ObservableObject {
     private func record(_ event: String) {
         let time = Self.timeFormatter.string(from: Date())
         log.append("\(time)  \(event)")
-        if log.count > 12 { log.removeFirst(log.count - 12) }
+        if log.count > 14 { log.removeFirst(log.count - 14) }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -96,10 +129,16 @@ final class PeerSession: NSObject, ObservableObject {
         return f
     }()
 
+    // MARK: Lobby
+
     func startBrowsing() {
         stopAdvertising()
         isHost = false
         status = .browsing
+        startBrowserIfNeeded()
+    }
+
+    private func startBrowserIfNeeded() {
         guard browser == nil else { return }
         foundPeers = []
         let browser = MCNearbyServiceBrowser(peer: myPeerID, serviceType: Self.serviceType)
@@ -115,12 +154,18 @@ final class PeerSession: NSObject, ObservableObject {
         hostColor = color
         hostTimeControl = timeControl
         lastError = nil
-        let advertiser = MCNearbyServiceAdvertiser(peer: myPeerID, discoveryInfo: nil, serviceType: Self.serviceType)
+        startAdvertiserIfNeeded()
+        status = .hosting
+        record("방 열기 (\(color.koreanName), \(timeControl.label))")
+    }
+
+    private func startAdvertiserIfNeeded() {
+        guard advertiser == nil else { return }
+        let info = ["id": DeviceIdentity.id, "v": String(NetMessage.protocolVersion)]
+        let advertiser = MCNearbyServiceAdvertiser(peer: myPeerID, discoveryInfo: info, serviceType: Self.serviceType)
         advertiser.delegate = self
         advertiser.startAdvertisingPeer()
         self.advertiser = advertiser
-        status = .hosting
-        record("방 열기 (\(color.koreanName))")
     }
 
     func cancelHosting() {
@@ -139,8 +184,9 @@ final class PeerSession: NSObject, ObservableObject {
     private func invite(_ peer: MCPeerID) {
         guard let browser else { return }
         joiningPeer = peer
-        browser.invitePeer(peer, to: session, withContext: nil, timeout: 30)
-        status = .connecting(peer.displayName)
+        let context = try? JSONEncoder().encode(JoinRequest(deviceID: DeviceIdentity.id, version: NetMessage.protocolVersion))
+        browser.invitePeer(peer, to: session, withContext: context, timeout: 30)
+        if case .reconnecting = status {} else { status = .connecting(peer.displayName) }
         record("\(peer.displayName)에게 참가 요청")
     }
 
@@ -148,6 +194,9 @@ final class PeerSession: NSObject, ObservableObject {
         onGameStart = nil
         onMessage = nil
         onDisconnect = nil
+        onReconnect = nil
+        reconnectTimer?.invalidate()
+        reconnectTimer = nil
         stopAdvertising()
         stopBrowsing()
         session.disconnect()
@@ -172,11 +221,44 @@ final class PeerSession: NSObject, ObservableObject {
         browser?.stopBrowsingForPeers()
         browser = nil
     }
+
+    // MARK: Reconnection
+
+    /// The host keeps advertising; the guest looks for the same device and invites it again every few seconds.
+    private func beginReconnecting() {
+        status = .reconnecting(opponentName)
+        record("다시 연결하는 중…")
+        session.disconnect()
+        session = Self.makeSession(myPeerID)
+        session.delegate = self
+        if isHost {
+            startAdvertiserIfNeeded()
+        } else {
+            startBrowserIfNeeded()
+            reconnectTimer?.invalidate()
+            reconnectTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                self?.retryReconnect()
+            }
+            retryReconnect()
+        }
+    }
+
+    private func retryReconnect() {
+        guard case .reconnecting = status, session.connectedPeers.isEmpty else { return }
+        if let peer = foundPeers.first(where: { isOpponent($0) }) { invite(peer) }
+    }
+
+    private func isOpponent(_ peer: MCPeerID) -> Bool {
+        if let id = deviceIDs[peer], let opponentDeviceID { return id == opponentDeviceID }
+        return peer.displayName == opponentName
+    }
 }
 
 extension PeerSession: MCSessionDelegate {
     func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         DispatchQueue.main.async {
+            // Ignore callbacks from a session we already replaced while reconnecting.
+            guard session === self.session else { return }
             let stateName: String
             switch state {
             case .connected: stateName = "연결됨"
@@ -191,17 +273,28 @@ extension PeerSession: MCSessionDelegate {
                 // peer-to-peer Wi-Fi link a few seconds later and the session drops.
                 // Extra invitations are rejected while someone is connected.
                 self.joiningPeer = nil
+                if case .reconnecting = self.status {
+                    self.reconnectTimer?.invalidate()
+                    self.reconnectTimer = nil
+                    self.status = .connected(peerID.displayName)
+                    self.record("다시 연결됨")
+                    self.onReconnect?()
+                    return
+                }
                 self.status = .connected(peerID.displayName)
                 if self.isHost && !self.gameStarted {
                     self.gameStarted = true
+                    self.opponentName = peerID.displayName
+                    self.opponentDeviceID = self.deviceIDs[peerID]
                     self.send(NetMessage(kind: .start, color: self.hostColor.opposite,
-                                         timeControl: self.hostTimeControl.id))
-                    self.onGameStart?(self.hostColor, peerID.displayName, self.hostTimeControl)
+                                         timeControl: self.hostTimeControl.id, deviceID: DeviceIdentity.id))
+                    self.onGameStart?(self.hostColor, peerID.displayName, self.hostTimeControl, self.opponentDeviceID)
                 }
             case .notConnected:
+                if case .reconnecting = self.status { return }
                 if self.gameStarted {
-                    self.status = .idle
                     self.onDisconnect?()
+                    self.beginReconnecting()
                 } else if case .connecting = self.status {
                     if self.joinAttemptsLeft > 0, let peer = self.joiningPeer, self.foundPeers.contains(peer) {
                         self.joinAttemptsLeft -= 1
@@ -216,7 +309,7 @@ extension PeerSession: MCSessionDelegate {
                     }
                 } else if self.isHost {
                     // A guest dropped before the game started: keep the room open.
-                    if self.advertiser == nil { self.host(as: self.hostColor, timeControl: self.hostTimeControl) }
+                    self.startAdvertiserIfNeeded()
                 }
             case .connecting:
                 break
@@ -232,8 +325,10 @@ extension PeerSession: MCSessionDelegate {
             if message.kind == .start {
                 guard !self.gameStarted, let color = message.color else { return }
                 self.gameStarted = true
+                self.opponentName = peerID.displayName
+                self.opponentDeviceID = message.deviceID
                 let control = message.timeControl.flatMap(TimeControl.init(id:)) ?? .unlimited
-                self.onGameStart?(color, peerID.displayName, control)
+                self.onGameStart?(color, peerID.displayName, control, message.deviceID)
             } else {
                 self.onMessage?(message)
             }
@@ -252,18 +347,29 @@ extension PeerSession: MCSessionDelegate {
 extension PeerSession: MCNearbyServiceAdvertiserDelegate {
     func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didReceiveInvitationFromPeer peerID: MCPeerID,
                     withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void) {
-        // One opponent per room: accept only while nobody is connected.
-        let accept = session.connectedPeers.isEmpty
+        let request = context.flatMap { try? JSONDecoder().decode(JoinRequest.self, from: $0) }
         DispatchQueue.main.async {
-            self.record("\(peerID.displayName)의 참가 요청 \(accept ? "수락" : "거절(이미 대국 중)")")
+            if let id = request?.deviceID { self.deviceIDs[peerID] = id }
+            let accept: Bool
+            if self.gameStarted {
+                // Mid-game, only the same opponent may come back.
+                if case .reconnecting = self.status {
+                    accept = self.session.connectedPeers.isEmpty && self.isOpponent(peerID)
+                } else {
+                    accept = false
+                }
+            } else {
+                accept = self.session.connectedPeers.isEmpty
+            }
+            self.record("\(peerID.displayName)의 참가 요청 \(accept ? "수락" : "거절")")
+            invitationHandler(accept, accept ? self.session : nil)
         }
-        invitationHandler(accept, session)
     }
 
     func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
         DispatchQueue.main.async {
             self.lastError = "방을 열지 못했습니다: \(error.localizedDescription)"
-            self.status = .idle
+            if !self.gameStarted { self.status = .idle }
         }
     }
 }
@@ -271,10 +377,12 @@ extension PeerSession: MCNearbyServiceAdvertiserDelegate {
 extension PeerSession: MCNearbyServiceBrowserDelegate {
     func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String: String]?) {
         DispatchQueue.main.async {
+            if let id = info?["id"] { self.deviceIDs[peerID] = id }
             if !self.foundPeers.contains(peerID) {
                 self.foundPeers.append(peerID)
                 self.record("발견: \(peerID.displayName)")
             }
+            if case .reconnecting = self.status, self.isOpponent(peerID) { self.retryReconnect() }
         }
     }
 

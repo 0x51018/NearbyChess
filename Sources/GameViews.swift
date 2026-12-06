@@ -154,7 +154,7 @@ struct GameView: View {
                 VStack(spacing: 6) {
                     if vm.opponentLeft {
                         Button { showLog = true } label: {
-                            Banner(text: "상대와 연결이 끊겼습니다 · 기록 보기", icon: "wifi.exclamationmark", tint: Theme.orange)
+                            Banner(text: "연결이 끊겼습니다 · 다시 연결하는 중…", icon: "wifi.exclamationmark", tint: Theme.orange)
                         }
                     }
                     if let notice = vm.notice {
@@ -182,7 +182,7 @@ struct GameView: View {
     private var toolbar: some View {
         let over = vm.game.result.isOver
         return HStack(spacing: 0) {
-            if over || vm.opponentLeft {
+            if over {
                 if vm.isComputer {
                     ToolbarButton(icon: "arrow.clockwise", label: "새 게임") { vm.requestRematch() }
                     if !vm.isTimed {

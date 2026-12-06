@@ -33,7 +33,7 @@ struct RootView: View {
             case .game:
                 if let game = model.game { GameView(vm: game) }
             case .history:
-                HistoryView(store: model.store)
+                HistoryView(store: model.store, known: model.knownPlayers)
             }
         }
         .preferredColorScheme(.dark)
