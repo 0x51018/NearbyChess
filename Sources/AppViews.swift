@@ -37,7 +37,7 @@ struct RootView: View {
         .preferredColorScheme(.dark)
         .tint(Theme.green)
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { model.saveCurrentGame() }
+            if phase != .active { model.saveCurrentGame() } else { Feedback.shared.startEngine() }
         }
         .onAppear { Feedback.shared.prepare() }
         .fullScreenCover(item: $model.reviewing) { record in

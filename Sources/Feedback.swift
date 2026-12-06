@@ -36,16 +36,39 @@ final class Feedback {
         prepared = true
         lightImpact.prepare()
         mediumImpact.prepare()
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
-        for sound in Sound.allCases { buffers[sound] = load(sound) ?? synthesize(sound) }
+        notification.prepare()
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.ambient, options: [.mixWithOthers])
+        // Small hardware buffer: the default adds tens of milliseconds before a sound is heard.
+        try? session.setPreferredIOBufferDuration(0.005)
+        try? session.setActive(true)
+        for sound in Sound.allCases { buffers[sound] = (load(sound) ?? synthesize(sound)).trimmingLeadingSilence() }
+        if ProcessInfo.processInfo.arguments.contains("-soundcheck") {
+            for sound in Sound.allCases {
+                let ms = Double(buffers[sound]?.frameLength ?? 0) / format.sampleRate * 1000
+                NSLog("SOUNDCHECK %@ %.1f ms (file: %@)", "\(sound)", ms, load(sound) == nil ? "missing" : "ok")
+            }
+        }
         for _ in 0..<4 {
             let player = AVAudioPlayerNode()
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: format)
             players.append(player)
         }
-        try? engine.start()
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.startEngine() }
+        }
+        startEngine()
+    }
+
+    /// (Re)starts the engine and keeps every player node running, so scheduling a buffer plays immediately
+    /// instead of waiting for a node or the engine to spin up at the moment of the move.
+    func startEngine() {
+        guard prepared else { return }
+        if !engine.isRunning { try? engine.start() }
+        guard engine.isRunning else { return }
+        for player in players where !player.isPlaying { player.play() }
     }
 
     /// Sound + haptic for a move, chosen from its SAN.
@@ -55,10 +78,13 @@ final class Feedback {
         guard hapticsOn else { return }
         if san.contains("+") || san.contains("#") {
             notification.notificationOccurred(.warning)
+            notification.prepare()
         } else if isCapture || san.hasPrefix("O-O") {
             mediumImpact.impactOccurred()
+            mediumImpact.prepare()
         } else {
             lightImpact.impactOccurred()
+            lightImpact.prepare()
         }
     }
 
@@ -86,12 +112,12 @@ final class Feedback {
     private func play(_ sound: Sound) {
         guard soundOn else { return }
         if !prepared { prepare() }
-        if !engine.isRunning { try? engine.start() }
+        if !engine.isRunning { startEngine() }
         guard let buffer = buffers[sound], !players.isEmpty else { return }
         let player = players[nextPlayer]
         nextPlayer = (nextPlayer + 1) % players.count
         player.scheduleBuffer(buffer, at: nil, options: .interrupts)
-        player.play()
+        if !player.isPlaying { player.play() }
     }
 
     // MARK: Loading
@@ -169,5 +195,25 @@ final class Feedback {
         let hash = sin(t * 91_337.0) * 43_758.5453
         let grain = (hash - hash.rounded(.down)) * 2 - 1
         return tone * envelope(t, attack: 0.002, decay: decay) + grain * noise * envelope(t, attack: 0.001, decay: decay * 6)
+    }
+}
+
+private extension AVAudioPCMBuffer {
+    /// Drops silence before the first audible sample (MP3-sourced files carry ~60 ms of it), keeping 1 ms.
+    func trimmingLeadingSilence(threshold: Float = 0.004) -> AVAudioPCMBuffer {
+        guard let samples = floatChannelData?[0], frameLength > 0 else { return self }
+        let count = Int(frameLength)
+        var first = 0
+        while first < count && abs(samples[first]) < threshold { first += 1 }
+        let start = max(0, first - Int(format.sampleRate / 1000))
+        guard start > 0, start < count,
+              let trimmed = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count - start))
+        else { return self }
+        trimmed.frameLength = AVAudioFrameCount(count - start)
+        for channel in 0..<Int(format.channelCount) {
+            guard let source = floatChannelData?[channel], let target = trimmed.floatChannelData?[channel] else { continue }
+            target.update(from: source + start, count: count - start)
+        }
+        return trimmed
     }
 }

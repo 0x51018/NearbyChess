@@ -64,9 +64,8 @@ struct GameView: View {
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: vm.game.ply) { old, new in
-            if new == old + 1 {
-                Feedback.shared.moved(san: vm.game.sanMoves.last ?? "")
-            } else if new == 0 && old > 0 && !vm.game.result.isOver {
+            // The move sound itself is played by the view model the instant the move is committed.
+            if new == 0 && old > 0 && !vm.game.result.isOver {
                 Feedback.shared.gameStarted()  // rematch / new game
             }
         }

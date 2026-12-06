@@ -21,6 +21,9 @@ final class GameViewModel: ObservableObject {
                 onFinished?()
             }
             if game.ply != oldValue.ply { viewPly = nil }
+            if game.ply == oldValue.ply + 1, let san = game.sanMoves.last {
+                MainActor.assumeIsolated { Feedback.shared.moved(san: san) }
+            }
         }
     }
     @Published private(set) var myColor: PieceColor
