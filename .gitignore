@@ -4,3 +4,4 @@ build-*.log
 *.p8
 issuer-id.txt
 .DS_Store
+__pycache__/
