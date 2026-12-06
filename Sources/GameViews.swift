@@ -4,6 +4,7 @@ import UIKit
 private enum GameLayout {
     static let topBar: CGFloat = 44
     static let strip: CGFloat = 36
+    static let bigClock: CGFloat = 132
     static let playerBar: CGFloat = 54
     static let toolbar: CGFloat = 62
     static let sidePanel: CGFloat = 340
@@ -95,11 +96,16 @@ struct GameView: View {
     // MARK: Layouts
 
     private func portrait(_ size: CGSize) -> some View {
-        let fixed = GameLayout.topBar + GameLayout.strip + 2 * GameLayout.playerBar + GameLayout.toolbar
+        let header = vm.manualClock ? GameLayout.bigClock : GameLayout.strip
+        let fixed = GameLayout.topBar + header + 2 * GameLayout.playerBar + GameLayout.toolbar
         let board = max(0, min(size.width, size.height - fixed))
         return VStack(spacing: 0) {
             TopBar(title: title, icon: "xmark", action: exitTapped)
-            MoveStrip(san: vm.game.sanMoves, current: vm.shownPly, onSelect: vm.show)
+            if vm.manualClock {
+                bigClock.frame(height: GameLayout.bigClock)
+            } else {
+                MoveStrip(san: vm.game.sanMoves, current: vm.shownPly, onSelect: vm.show)
+            }
             Spacer(minLength: 0)
             playerBar(vm.bottomColor.opposite).frame(width: board)
             boardArea(board)
@@ -121,6 +127,7 @@ struct GameView: View {
             .frame(width: board)
             VStack(spacing: 0) {
                 TopBar(title: title, icon: "xmark", action: exitTapped)
+                if vm.manualClock { bigClock.frame(height: GameLayout.bigClock) }
                 Divider().overlay(Theme.raised)
                 MoveTable(san: vm.game.sanMoves, current: vm.shownPly, onSelect: vm.show)
                     .frame(maxHeight: .infinity)
@@ -136,31 +143,22 @@ struct GameView: View {
 
     // MARK: Pieces of the screen
 
+    private var bigClock: some View {
+        BigChessClock(clock: vm.clock, raised: vm.clockRaised, awaitingPress: vm.awaitingPress,
+                      flipBlack: vm.faceToFace) { vm.pressClock($0) }
+    }
+
     private func playerBar(_ color: PieceColor) -> some View {
         let position = vm.shownPosition
         let live = vm.isLive && !vm.game.result.isOver
-        let mustPress = vm.awaitingPress == color
+        // With the big clock on screen, the player bars don't repeat the time; tapping a bar still presses.
         return PlayerBar(name: vm.name(of: color), color: color, position: position,
-                         isTurn: live && position.sideToMove == color,
+                         isTurn: live && position.sideToMove == color && vm.awaitingPress == nil,
                          inCheck: vm.checkSquare != nil && position.sideToMove == color,
                          thinking: vm.computerThinking && color != vm.myColor,
-                         clock: vm.isTimed ? vm.clock : nil)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.green.opacity(mustPress ? 0.28 : 0)))
-            .overlay(alignment: .center) {
-                if mustPress {
-                    Text("시계를 눌러 넘기기")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Theme.green))
-                        .allowsHitTesting(false)
-                }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.green, lineWidth: mustPress ? 2.5 : 0))
+                         clock: vm.isTimed && !vm.manualClock ? vm.clock : nil)
             .contentShape(Rectangle())
             .onTapGesture { vm.pressClock(color) }
-            .animation(.easeOut(duration: 0.15), value: mustPress)
             // Face-to-face: Black reads their own bar from the far side of the table.
             .rotationEffect(.degrees(vm.faceToFace && color == .black ? 180 : 0))
     }

@@ -245,3 +245,78 @@ extension TimeControl {
                 set: { id.wrappedValue = $0.id })
     }
 }
+
+/// Big two-sided clock for same-device games with a manual clock, drawn like a physical chess clock:
+/// the running side's rocker button is up; pressing it pushes it down and raises the other side.
+struct BigChessClock: View {
+    let clock: ChessClock
+    /// Side whose button is up (the one whose time is running or who is about to move).
+    let raised: PieceColor
+    let awaitingPress: PieceColor?
+    /// Face-to-face play: Black's half is read from the far side.
+    let flipBlack: Bool
+    let onPress: (PieceColor) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            half(.white)
+            half(.black)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(Theme.surface)
+    }
+
+    private func half(_ color: PieceColor) -> some View {
+        let up = raised == color
+        let mustPress = awaitingPress == color
+        let running = clock.running == color
+        return Button { onPress(color) } label: {
+            VStack(spacing: 0) {
+                // Rocker button on top of the clock.
+                ZStack {
+                    Capsule()
+                        .fill(mustPress ? Theme.greenShadow : Theme.raisedShadow)
+                        .frame(width: 84, height: 10)
+                        .offset(y: 4)
+                    Capsule()
+                        .fill(mustPress ? Theme.green : (up ? Color(hex: 0xD9D7D3) : Theme.raised))
+                        .frame(width: 84, height: up ? 16 : 8)
+                        .offset(y: up ? -2 : 3)
+                    if mustPress {
+                        Text("누르기")
+                            .font(.caption2.weight(.heavy))
+                            .foregroundStyle(Color.white)
+                            .offset(y: -2)
+                    }
+                }
+                .frame(height: 22)
+
+                TimelineView(.periodic(from: .now, by: running ? 0.1 : 3600)) { context in
+                    let left = clock.remaining(color, at: context.date)
+                    let low = left < 20
+                    VStack(spacing: 2) {
+                        Text(color.koreanName).font(.caption.weight(.semibold)).opacity(0.75)
+                        Text(ClockView.format(left))
+                            .font(.system(size: 38, weight: .bold, design: .rounded).monospacedDigit())
+                            .minimumScaleFactor(0.5)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(running ? (low ? Color.white : Theme.surface) : (low ? Theme.red : Theme.secondaryText))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 12)
+                        .fill(running ? (low ? Theme.red : Color.white) : Theme.raised))
+                    .overlay(RoundedRectangle(cornerRadius: 12)
+                        .stroke(mustPress ? Theme.green : Color.clear, lineWidth: 3))
+                }
+                .rotationEffect(.degrees(flipBlack && color == .black ? 180 : 0))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(.spring(response: 0.22, dampingFraction: 0.65), value: up)
+        .animation(.easeOut(duration: 0.15), value: mustPress)
+        .accessibilityLabel("\(color.koreanName) 시계")
+    }
+}

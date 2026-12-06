@@ -131,6 +131,9 @@ final class GameViewModel: ObservableObject {
         scheduleFlagCheck()
     }
 
+    /// Side whose clock button is up on the big clock.
+    var clockRaised: PieceColor { clock.running ?? awaitingPress ?? game.position.sideToMove }
+
     /// Manual clock: `color` hits their clock after moving.
     func pressClock(_ color: PieceColor) {
         guard awaitingPress == color, !game.result.isOver else { return }
