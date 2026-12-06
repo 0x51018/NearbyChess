@@ -1,45 +1,180 @@
 import SwiftUI
+import UIKit
 
-/// Fixed-size chess board. The parent decides the size, so nothing inside can resize it.
+enum DropResult { case moved, pending, rejected }
+
+/// What a board does with touches. Read-only boards (review) pass nil.
+struct BoardInteraction {
+    var tap: (Int) -> Void
+    var canDrag: (Int) -> Bool
+    var beginDrag: (Int) -> Void
+    var drop: (_ from: Int, _ to: Int) -> DropResult
+}
+
+private struct PlacedPiece: Identifiable {
+    let id: Int
+    let piece: Piece
+    let square: Int
+}
+
+/// Fixed-size chess board with animated pieces, tap-tap and drag input.
+/// The parent decides the size, so nothing inside can resize it.
 struct BoardView: View {
     let position: Position
+    let pieceIDs: [Int?]
     var flipped = false
     var lastMove: Move?
     var selected: Int?
     var targets: Set<Int> = []
     var checkSquare: Int?
     let size: CGFloat
-    var onTap: ((Int) -> Void)?
+    var interaction: BoardInteraction?
+
+    static let moveDuration = 0.18
+
+    @State private var dragFrom: Int?
+    @State private var dragPoint: CGPoint = .zero
+    /// Piece that was just dropped by hand: it must not slide again from its old square.
+    @State private var snapID: Int?
+
+    private var cell: CGFloat { size / 8 }
 
     var body: some View {
-        let cell = size / 8
+        let hover = dragFrom != nil ? square(at: dragPoint) : nil
+        ZStack(alignment: .topLeading) {
+            squares
+            pieces
+            markers(hover: hover)
+        }
+        .frame(width: size, height: size)
+        .contentShape(Rectangle())
+        .onTapGesture(coordinateSpace: .local) { location in
+            guard let interaction, let sq = square(at: location) else { return }
+            interaction.tap(sq)
+        }
+        .gesture(dragGesture)
+        .onChange(of: pieceIDs) { _, _ in snapID = nil }
+    }
+
+    // MARK: Layers
+
+    private var squares: some View {
         VStack(spacing: 0) {
             ForEach(0..<8, id: \.self) { row in
                 HStack(spacing: 0) {
                     ForEach(0..<8, id: \.self) { col in
                         let sq = flipped ? row * 8 + (7 - col) : (7 - row) * 8 + col
-                        SquareView(square: sq,
-                                   piece: position[sq],
-                                   highlighted: sq == selected || sq == lastMove?.from || sq == lastMove?.to,
-                                   isTarget: targets.contains(sq),
-                                   isCheck: sq == checkSquare,
-                                   showRank: col == 0,
-                                   showFile: row == 7,
-                                   size: cell)
-                            .onTapGesture { onTap?(sq) }
+                        SquareBackground(square: sq,
+                                         highlighted: sq == selected || sq == lastMove?.from || sq == lastMove?.to,
+                                         isCheck: sq == checkSquare,
+                                         showRank: col == 0,
+                                         showFile: row == 7,
+                                         size: cell)
                     }
                 }
             }
         }
+    }
+
+    private var pieces: some View {
+        ZStack {
+            ForEach(placedPieces) { item in
+                let dragging = item.square == dragFrom
+                PieceView(piece: item.piece, size: cell * 0.84)
+                    .scaleEffect(dragging ? 1.18 : 1)
+                    .shadow(color: .black.opacity(dragging ? 0.35 : 0), radius: 6, y: 4)
+                    .position(dragging ? dragPoint : center(of: item.square))
+                    .zIndex(dragging ? 2 : 1)
+                    .transaction { t in
+                        if dragging || item.id == snapID { t.animation = nil }
+                    }
+                    .transition(.opacity)
+            }
+        }
         .frame(width: size, height: size)
+        .animation(.easeOut(duration: Self.moveDuration), value: pieceIDs)
+        .allowsHitTesting(false)
+    }
+
+    private func markers(hover: Int?) -> some View {
+        ZStack {
+            ForEach(Array(targets), id: \.self) { sq in
+                Group {
+                    if position[sq] == nil {
+                        Circle().fill(Theme.moveHint).frame(width: cell * 0.32, height: cell * 0.32)
+                    } else {
+                        Circle().strokeBorder(Theme.moveHint, lineWidth: cell * 0.09)
+                            .frame(width: cell, height: cell)
+                    }
+                }
+                .position(center(of: sq))
+            }
+            if let hover, targets.contains(hover) {
+                Rectangle()
+                    .strokeBorder(Color.white.opacity(0.75), lineWidth: cell * 0.06)
+                    .frame(width: cell, height: cell)
+                    .position(center(of: hover))
+            }
+        }
+        .frame(width: size, height: size)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: Drag
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .local)
+            .onChanged { value in
+                guard let interaction else { return }
+                if dragFrom == nil {
+                    guard let sq = square(at: value.startLocation), interaction.canDrag(sq) else { return }
+                    snapID = nil
+                    dragFrom = sq
+                    interaction.beginDrag(sq)
+                }
+                dragPoint = value.location
+            }
+            .onEnded { value in
+                guard let from = dragFrom, let interaction else { return }
+                let movingID = pieceIDs[from]
+                let result = square(at: value.location).map { interaction.drop(from, $0) } ?? .rejected
+                if result == .moved {
+                    snapID = movingID
+                    dragFrom = nil
+                } else {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { dragFrom = nil }
+                }
+            }
+    }
+
+    // MARK: Geometry
+
+    private var placedPieces: [PlacedPiece] {
+        (0..<64).compactMap { sq in
+            guard let piece = position[sq] else { return nil }
+            return PlacedPiece(id: pieceIDs[sq] ?? 1000 + sq, piece: piece, square: sq)
+        }
+    }
+
+    private func center(of sq: Int) -> CGPoint {
+        let col = flipped ? 7 - Square.file(sq) : Square.file(sq)
+        let row = flipped ? Square.rank(sq) : 7 - Square.rank(sq)
+        return CGPoint(x: (CGFloat(col) + 0.5) * cell, y: (CGFloat(row) + 0.5) * cell)
+    }
+
+    private func square(at point: CGPoint) -> Int? {
+        guard point.x >= 0, point.y >= 0, point.x < size, point.y < size else { return nil }
+        let col = Int(point.x / cell)
+        let row = Int(point.y / cell)
+        let file = flipped ? 7 - col : col
+        let rank = flipped ? row : 7 - row
+        return rank * 8 + file
     }
 }
 
-struct SquareView: View {
+private struct SquareBackground: View {
     let square: Int
-    let piece: Piece?
     let highlighted: Bool
-    let isTarget: Bool
     let isCheck: Bool
     let showRank: Bool
     let showFile: Bool
@@ -55,16 +190,6 @@ struct SquareView: View {
             if isCheck {
                 RadialGradient(colors: [Theme.red, Theme.red.opacity(0)],
                                center: .center, startRadius: 0, endRadius: size * 0.65)
-            }
-            if let piece {
-                PieceView(piece: piece, size: size * 0.84)
-            }
-            if isTarget {
-                if piece == nil {
-                    Circle().fill(Theme.moveHint).frame(width: size * 0.32, height: size * 0.32)
-                } else {
-                    Circle().strokeBorder(Theme.moveHint, lineWidth: size * 0.09)
-                }
             }
             if showRank {
                 Text("\(Square.rank(square) + 1)")
@@ -82,41 +207,67 @@ struct SquareView: View {
             }
         }
         .frame(width: size, height: size)
-        .contentShape(Rectangle())
     }
 }
 
+// MARK: - Pieces
+
+/// Chess piece drawn from a cached bitmap (one image view per piece instead of stacked text layers).
 struct PieceView: View {
     let piece: Piece
     let size: CGFloat
-
-    private static let textStyle = "\u{FE0E}"
-    private static let outlineOffsets: [CGSize] = (0..<8).map { i in
-        let angle = Double(i) / 8 * 2 * .pi
-        return CGSize(width: cos(angle), height: sin(angle))
-    }
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let glyph = solidGlyph + Self.textStyle
-        let isWhite = piece.color == .white
-        let stroke = max(0.6, size * (isWhite ? 0.035 : 0.022))
-        ZStack {
-            ForEach(Self.outlineOffsets.indices, id: \.self) { i in
-                Text(glyph)
-                    .foregroundStyle(isWhite ? Color(hex: 0x1A1918) : Color(hex: 0xEDEDED))
-                    .offset(x: Self.outlineOffsets[i].width * stroke, y: Self.outlineOffsets[i].height * stroke)
+        Image(uiImage: PieceImages.image(for: piece, pointSize: size, scale: displayScale))
+            .resizable()
+            .frame(width: size * PieceImages.boxRatio, height: size * PieceImages.boxRatio)
+            .accessibilityLabel("\(piece.color.koreanName) \(piece.type.koreanName)")
+    }
+}
+
+enum PieceImages {
+    static let boxRatio: CGFloat = 1.2
+    private static var cache: [String: UIImage] = [:]
+
+    static func image(for piece: Piece, pointSize: CGFloat, scale: CGFloat) -> UIImage {
+        let key = "\(piece.fenChar)-\(Int((pointSize * scale).rounded()))"
+        if let cached = cache[key] { return cached }
+
+        let side = pointSize * boxRatio
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let isWhite = piece.color == .white
+            let font = UIFont.systemFont(ofSize: pointSize)
+            let glyph = solidGlyph(piece.type) + "\u{FE0E}"
+            func text(_ color: UIColor) -> NSAttributedString {
+                NSAttributedString(string: glyph, attributes: [.font: font, .foregroundColor: color])
             }
-            Text(glyph)
-                .foregroundStyle(isWhite ? Color.white : Color(hex: 0x1A1918))
+            let fill = text(isWhite ? .white : UIColor(white: 0.10, alpha: 1))
+            let edge = text(isWhite ? UIColor(white: 0.10, alpha: 1) : UIColor(white: 0.93, alpha: 1))
+            let glyphSize = fill.size()
+            let origin = CGPoint(x: (side - glyphSize.width) / 2, y: (side - glyphSize.height) / 2)
+            let stroke = max(0.6, pointSize * (isWhite ? 0.035 : 0.022))
+
+            let cg = context.cgContext
+            cg.setShadow(offset: CGSize(width: 0, height: pointSize * 0.025), blur: pointSize * 0.04,
+                         color: UIColor.black.withAlphaComponent(0.3).cgColor)
+            cg.beginTransparencyLayer(auxiliaryInfo: nil)
+            for i in 0..<8 {
+                let angle = Double(i) / 8 * 2 * .pi
+                edge.draw(at: CGPoint(x: origin.x + cos(angle) * stroke, y: origin.y + sin(angle) * stroke))
+            }
+            fill.draw(at: origin)
+            cg.endTransparencyLayer()
         }
-        .font(.system(size: size))
-        .shadow(color: .black.opacity(0.25), radius: size * 0.02, y: size * 0.02)
-        .accessibilityElement()
-        .accessibilityLabel("\(piece.color.koreanName) \(piece.type.koreanName)")
+        cache[key] = image
+        return image
     }
 
-    private var solidGlyph: String {
-        switch piece.type {
+    private static func solidGlyph(_ type: PieceType) -> String {
+        switch type {
         case .king: return "♚"
         case .queen: return "♛"
         case .rook: return "♜"
@@ -147,9 +298,9 @@ struct PlayerBar: View {
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    HStack(spacing: -5) {
+                    HStack(spacing: -6) {
                         ForEach(captured.indices, id: \.self) { i in
-                            PieceView(piece: Piece(type: captured[i], color: color.opposite), size: 15)
+                            PieceView(piece: Piece(type: captured[i], color: color.opposite), size: 14)
                         }
                     }
                     if advantage > 0 {
@@ -159,6 +310,7 @@ struct PlayerBar: View {
                     }
                 }
                 .frame(height: 16)
+                .animation(.easeOut(duration: 0.2), value: captured.count)
             }
             Spacer(minLength: 8)
             statusPill
@@ -176,6 +328,7 @@ struct PlayerBar: View {
                     .padding(.horizontal, 14)
                     .frame(height: 32)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Theme.red))
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
             } else if isTurn {
                 HStack(spacing: 6) {
                     Circle().fill(Theme.green).frame(width: 8, height: 8)
@@ -185,10 +338,13 @@ struct PlayerBar: View {
                 .padding(.horizontal, 12)
                 .frame(height: 32)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.white))
+                .transition(.opacity)
             }
         }
         .font(.subheadline.weight(.bold))
         .frame(width: 80, height: 32, alignment: .trailing)
+        .animation(.easeOut(duration: 0.15), value: inCheck)
+        .animation(.easeOut(duration: 0.15), value: isTurn)
     }
 }
 

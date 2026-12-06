@@ -562,6 +562,10 @@ struct ChessGame {
     private(set) var position: Position
     /// Every position of the game, starting with the initial one (positions[ply]).
     private(set) var positions: [Position]
+    /// Stable identity of the piece on each square, per ply (pieceIDs[ply][square]); used to animate moves.
+    private(set) var pieceIDs: [[Int?]]
+    /// Legal moves in the current position, computed once per move.
+    private(set) var legalMoves: [Move]
     private(set) var moves: [Move] = []
     private(set) var sanMoves: [String] = []
     private(set) var result: GameResult = .ongoing
@@ -570,8 +574,10 @@ struct ChessGame {
     init(position: Position = .start) {
         self.position = position
         positions = [position]
+        pieceIDs = [(0..<64).map { position[$0] == nil ? nil : $0 }]
+        legalMoves = position.legalMoves()
         repetitionCounts = [position.repetitionKey: 1]
-        result = Self.evaluate(position, repetitions: 1)
+        result = Self.evaluate(position, legal: legalMoves, repetitions: 1)
     }
 
     /// Rebuilds a game from stored UCI moves (stops at the first move that doesn't apply).
@@ -587,22 +593,46 @@ struct ChessGame {
 
     func legalMoves(from square: Int) -> [Move] {
         guard !result.isOver else { return [] }
-        return position.legalMoves().filter { $0.from == square }
+        return legalMoves.filter { $0.from == square }
     }
 
     @discardableResult
     mutating func play(_ move: Move) -> Bool {
-        guard !result.isOver, position.legalMoves().contains(move) else { return false }
+        guard !result.isOver, legalMoves.contains(move) else { return false }
         let notation = position.san(for: move)
+        pieceIDs.append(Self.movingIDs(pieceIDs[pieceIDs.count - 1], in: position, move: move))
         position = position.applying(move)
         positions.append(position)
+        legalMoves = position.legalMoves()
         moves.append(move)
         sanMoves.append(notation)
         let key = position.repetitionKey
         let count = (repetitionCounts[key] ?? 0) + 1
         repetitionCounts[key] = count
-        result = Self.evaluate(position, repetitions: count)
+        result = Self.evaluate(position, legal: legalMoves, repetitions: count)
         return true
+    }
+
+    /// Carries piece identities across a move (captures drop out, castling moves the rook too).
+    private static func movingIDs(_ before: [Int?], in position: Position, move: Move) -> [Int?] {
+        var ids = before
+        guard let piece = position[move.from] else { return ids }
+        if piece.type == .pawn, move.to == position.enPassant, position[move.to] == nil,
+           Square.file(move.from) != Square.file(move.to) {
+            ids[move.to - (piece.color == .white ? 8 : -8)] = nil
+        }
+        ids[move.to] = ids[move.from]
+        ids[move.from] = nil
+        if piece.type == .king {
+            if move.to - move.from == 2 {
+                ids[move.from + 1] = ids[move.from + 3]
+                ids[move.from + 3] = nil
+            } else if move.from - move.to == 2 {
+                ids[move.from - 1] = ids[move.from - 4]
+                ids[move.from - 4] = nil
+            }
+        }
+        return ids
     }
 
     mutating func resign(_ color: PieceColor) {
@@ -615,8 +645,8 @@ struct ChessGame {
         result = .agreedDraw
     }
 
-    private static func evaluate(_ position: Position, repetitions: Int) -> GameResult {
-        if position.legalMoves().isEmpty {
+    private static func evaluate(_ position: Position, legal: [Move], repetitions: Int) -> GameResult {
+        if legal.isEmpty {
             return position.inCheck(position.sideToMove) ? .checkmate(winner: position.sideToMove.opposite) : .stalemate
         }
         if position.hasInsufficientMaterial { return .insufficientMaterial }

@@ -60,8 +60,22 @@ struct GameView: View {
         }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        .onChange(of: vm.game.ply) { _, _ in
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        .onChange(of: vm.game.ply) { old, new in
+            if new == old + 1 { Feedback.shared.moved(san: vm.game.sanMoves.last ?? "") }
+        }
+        .onChange(of: vm.game.result.isOver) { _, over in
+            guard over else { return }
+            if let winner = vm.game.result.winner, vm.isOnline {
+                Feedback.shared.gameEnded(winner == vm.myColor ? .win : .loss)
+            } else {
+                Feedback.shared.gameEnded(.neutral)
+            }
+        }
+        .onChange(of: vm.viewPly) { old, new in
+            // Click when stepping forward through earlier moves.
+            let from = old ?? vm.game.ply
+            let to = new ?? vm.game.ply
+            if to == from + 1, to > 0 { Feedback.shared.step(san: vm.game.sanMoves[to - 1]) }
         }
         .onChange(of: vm.notice) { _, notice in
             guard notice != nil else { return }
@@ -122,9 +136,9 @@ struct GameView: View {
     }
 
     private func boardArea(_ size: CGFloat) -> some View {
-        BoardView(position: vm.shownPosition, flipped: vm.flipped, lastMove: vm.shownLastMove,
-                  selected: vm.selected, targets: vm.targets, checkSquare: vm.checkSquare,
-                  size: size, onTap: vm.tap)
+        BoardView(position: vm.shownPosition, pieceIDs: vm.shownPieceIDs, flipped: vm.flipped,
+                  lastMove: vm.shownLastMove, selected: vm.selected, targets: vm.targets,
+                  checkSquare: vm.checkSquare, size: size, interaction: vm.interaction)
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
                     if vm.opponentLeft {

@@ -35,6 +35,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { model.saveCurrentGame() }
         }
+        .onAppear { Feedback.shared.prepare() }
         .fullScreenCover(item: $model.reviewing) { record in
             ReviewView(record: record, store: model.store) { model.reviewing = nil }
         }
@@ -47,6 +48,8 @@ struct MenuView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var store: GameStore
     @State private var editingName = false
+    @AppStorage(Feedback.soundKey) private var soundOn = true
+    @AppStorage(Feedback.hapticsKey) private var hapticsOn = true
 
     var body: some View {
         ScrollView {
@@ -99,6 +102,18 @@ struct MenuView: View {
                     }
                     .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 74))
                 }
+
+                VStack(spacing: 4) {
+                    Toggle(isOn: $soundOn) {
+                        Label("효과음", systemImage: "speaker.wave.2.fill").foregroundStyle(Theme.text)
+                    }
+                    Divider().overlay(Theme.raised)
+                    Toggle(isOn: $hapticsOn) {
+                        Label("진동", systemImage: "iphone.radiowaves.left.and.right").foregroundStyle(Theme.text)
+                    }
+                }
+                .tint(Theme.green)
+                .card()
 
                 Text("두 기기 모두 Wi-Fi를 켜 두세요. 공유기 연결이나 인터넷은 필요 없습니다. 개인용 핫스팟을 켠 기기는 연결할 수 없습니다.")
                     .font(.footnote)

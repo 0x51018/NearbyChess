@@ -81,5 +81,22 @@ check(!illegal.play(Move(uci: "e2e5")!), "illegal pawn jump rejected")
 let encoded = try! JSONEncoder().encode(Move(uci: "e7e8n")!)
 check(try! JSONDecoder().decode(Move.self, from: encoded) == Move(uci: "e7e8n")!, "Move JSON round trip")
 
+// Piece identity tracking (drives move animation)
+var castle = ChessGame(position: Position(fen: "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")!)
+_ = castle.play(Move(uci: "e1g1")!)
+let afterCastle = castle.pieceIDs.last!
+check(afterCastle[6] == 4 && afterCastle[5] == 7 && afterCastle[4] == nil && afterCastle[7] == nil,
+      "castling carries king and rook identities")
+
+var enPassant = ChessGame()
+for u in ["e2e4", "a7a6", "e4e5", "d7d5", "e5d6"] { _ = enPassant.play(Move(uci: u)!) }
+let afterEP = enPassant.pieceIDs.last!
+check(afterEP[Square.parse("d6")!] == Square.parse("e2")! && afterEP[Square.parse("d5")!] == nil,
+      "en passant removes the captured pawn identity")
+check(enPassant.pieceIDs.count == enPassant.positions.count, "one identity layout per position")
+let occupied = enPassant.position.board.indices.filter { enPassant.position[$0] != nil }
+check(occupied.allSatisfy { afterEP[$0] != nil } && Set(occupied.compactMap { afterEP[$0] }).count == occupied.count,
+      "every piece has a unique identity")
+
 print(failures == 0 ? "ENGINE_TESTS_PASS" : "ENGINE_TESTS_FAIL (\(failures))")
 exit(failures == 0 ? 0 : 1)

@@ -65,6 +65,7 @@ final class GameViewModel: ObservableObject {
 
     var shownPly: Int { viewPly ?? game.ply }
     var shownPosition: Position { game.positions[shownPly] }
+    var shownPieceIDs: [Int?] { game.pieceIDs[shownPly] }
     var shownLastMove: Move? { shownPly > 0 ? game.moves[shownPly - 1] : nil }
 
     var targets: Set<Int> {
@@ -126,6 +127,33 @@ final class GameViewModel: ObservableObject {
         } else {
             selected = nil
         }
+    }
+
+    var interaction: BoardInteraction {
+        BoardInteraction(tap: { [weak self] in self?.tap($0) },
+                         canDrag: { [weak self] in self?.canDrag($0) ?? false },
+                         beginDrag: { [weak self] in self?.selected = $0 },
+                         drop: { [weak self] in self?.drop(from: $0, to: $1) ?? .rejected })
+    }
+
+    func canDrag(_ square: Int) -> Bool {
+        guard canMove, let piece = game.position[square] else { return false }
+        return piece.color == game.position.sideToMove
+    }
+
+    func drop(from: Int, to: Int) -> DropResult {
+        let candidates = game.legalMoves(from: from).filter { $0.to == to }
+        if candidates.count > 1 {
+            promotion = PromotionRequest(from: from, to: to)
+            return .pending
+        }
+        if let move = candidates.first {
+            commit(move)
+            return .moved
+        }
+        // Dropped back on its own square (or an illegal one): keep it selected for tap-to-move.
+        selected = from
+        return .rejected
     }
 
     func promote(to type: PieceType) {
@@ -302,6 +330,7 @@ final class ReviewViewModel: ObservableObject {
     }
 
     var position: Position { game.positions[ply] }
+    var pieceIDs: [Int?] { game.pieceIDs[ply] }
     var lastMove: Move? { ply > 0 ? game.moves[ply - 1] : nil }
     var flipped: Bool { record.mode == .online && record.myColor == .black }
 

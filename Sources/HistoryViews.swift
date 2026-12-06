@@ -125,6 +125,9 @@ struct ReviewView: View {
         .onAppear {
             if ProcessInfo.processInfo.arguments.contains("-autoanalyze") { vm.analyze() }
         }
+        .onChange(of: vm.ply) { old, new in
+            if new == old + 1 { Feedback.shared.step(san: vm.record.san[new - 1]) }
+        }
     }
 
     private func portrait(_ size: CGSize) -> some View {
@@ -175,8 +178,8 @@ struct ReviewView: View {
     }
 
     private func boardView(_ size: CGFloat) -> some View {
-        BoardView(position: vm.position, flipped: vm.flipped, lastMove: vm.lastMove,
-                  checkSquare: vm.checkSquare, size: size)
+        BoardView(position: vm.position, pieceIDs: vm.pieceIDs, flipped: vm.flipped,
+                  lastMove: vm.lastMove, checkSquare: vm.checkSquare, size: size)
     }
 
     private var toolbar: some View {
