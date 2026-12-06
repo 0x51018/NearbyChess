@@ -556,24 +556,26 @@ struct LocalSetupView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("시간").font(.headline).foregroundStyle(Theme.text)
                         TimeControlField(selection: TimeControl.binding($timeID, default: .unlimited))
-                        Divider().overlay(Theme.raised)
-                        Toggle(isOn: $manualClock) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("체스 타이머 직접 누르기").foregroundStyle(Theme.text)
-                                Text(timeControl.isTimed
-                                     ? "실물 체스 시계처럼, 수를 둔 뒤 자기 쪽 시계를 눌러야 상대 시계가 흐릅니다."
-                                     : "시간 제한을 고르면 켤 수 있습니다.")
-                                    .font(.caption).foregroundStyle(Theme.mutedText)
+                        if orientation == .faceToFace {
+                            Divider().overlay(Theme.raised)
+                            Toggle(isOn: $manualClock) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("체스 타이머 직접 누르기").foregroundStyle(Theme.text)
+                                    Text(timeControl.isTimed
+                                         ? "판 옆에 큰 시계를 두고, 수를 둔 뒤 자기 쪽 시계를 눌러야 상대 시계가 흐릅니다. 기보는 숨겨집니다."
+                                         : "시간 제한을 고르면 켤 수 있습니다.")
+                                        .font(.caption).foregroundStyle(Theme.mutedText)
+                                }
                             }
+                            .tint(Theme.green)
+                            .disabled(!timeControl.isTimed)
                         }
-                        .tint(Theme.green)
-                        .disabled(!timeControl.isTimed)
                     }
                     .card()
 
                     Button("대국 시작") {
                         model.startLocalGame(timeControl: timeControl, orientation: orientation,
-                                             manualClock: manualClock && timeControl.isTimed)
+                                             manualClock: manualClock && timeControl.isTimed && orientation == .faceToFace)
                     }
                     .buttonStyle(ChunkyButtonStyle())
                     Text("백이 첫 수를 둔 뒤부터 시계가 흐릅니다.")

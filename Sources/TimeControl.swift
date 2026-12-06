@@ -246,26 +246,21 @@ extension TimeControl {
     }
 }
 
-/// Big two-sided clock for same-device games with a manual clock, drawn like a physical chess clock:
-/// the running side's rocker button is up; pressing it pushes it down and raises the other side.
-struct BigChessClock: View {
+/// Physical-style clock for face-to-face games with a manual clock: fills the column beside the board.
+/// Top half is Black (across the table), bottom half is White. The running side's half is raised;
+/// pressing it sinks it and raises the other. Times are turned 90° clockwise and centred in each half.
+struct SideChessClock: View {
     let clock: ChessClock
-    /// Side whose button is up (the one whose time is running or who is about to move).
+    /// Side whose half is up (the one whose time is running or who is about to move).
     let raised: PieceColor
     let awaitingPress: PieceColor?
-    /// Face-to-face play: Black's half is read from the far side.
-    let flipBlack: Bool
     let onPress: (PieceColor) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            half(.white)
+        VStack(spacing: 14) {
             half(.black)
+            half(.white)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .background(Theme.surface)
     }
 
     private func half(_ color: PieceColor) -> some View {
@@ -273,44 +268,47 @@ struct BigChessClock: View {
         let mustPress = awaitingPress == color
         let running = clock.running == color
         return Button { onPress(color) } label: {
-            VStack(spacing: 0) {
-                // Rocker button on top of the clock.
+            GeometryReader { geo in
+                let ledge: CGFloat = up ? 8 : 2
                 ZStack {
-                    Capsule()
+                    RoundedRectangle(cornerRadius: 18)
                         .fill(mustPress ? Theme.greenShadow : Theme.raisedShadow)
-                        .frame(width: 84, height: 10)
-                        .offset(y: 4)
-                    Capsule()
-                        .fill(mustPress ? Theme.green : (up ? Color(hex: 0xD9D7D3) : Theme.raised))
-                        .frame(width: 84, height: up ? 16 : 8)
-                        .offset(y: up ? -2 : 3)
-                    if mustPress {
-                        Text("누르기")
-                            .font(.caption2.weight(.heavy))
-                            .foregroundStyle(Color.white)
-                            .offset(y: -2)
+                        .offset(y: ledge)
+                    TimelineView(.periodic(from: .now, by: running ? 0.1 : 3600)) { context in
+                        let left = clock.remaining(color, at: context.date)
+                        let low = left < 20
+                        let face: Color = running ? (low ? Theme.red : Color.white) : (up ? Color(hex: 0x55524E) : Theme.raised)
+                        let ink: Color = running ? (low ? Color.white : Theme.surface) : (low ? Theme.red : Theme.secondaryText)
+                        // Rotated text: its length runs along the half's height, its height along the width.
+                        let fontSize = min(geo.size.width * 0.5, geo.size.height / 3.3)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 18).fill(face)
+                            RoundedRectangle(cornerRadius: 18)
+                                .stroke(mustPress ? Theme.green : Color.clear, lineWidth: 4)
+                            VStack(spacing: fontSize * 0.08) {
+                                Text(ClockView.format(left))
+                                    .font(.system(size: fontSize, weight: .bold, design: .rounded).monospacedDigit())
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                Text(mustPress ? "누르기" : color.koreanName)
+                                    .font(.system(size: max(12, fontSize * 0.28), weight: .heavy))
+                                    .padding(.horizontal, fontSize * 0.2)
+                                    .padding(.vertical, fontSize * 0.04)
+                                    .background(Capsule().fill(mustPress ? Theme.green : Color.clear))
+                                    .foregroundStyle(mustPress ? Color.white : ink.opacity(0.75))
+                                    .fixedSize()
+                            }
+                            .foregroundStyle(ink)
+                            // Lay the text out in a box with swapped sides, rotate it, then fit it back into
+                            // the half; rotationEffect alone would keep the unrotated width in the layout.
+                            .frame(width: geo.size.height, height: geo.size.width)
+                            .rotationEffect(.degrees(90))
+                            .frame(width: geo.size.width, height: geo.size.height)
+                        }
                     }
+                    .offset(y: up ? 0 : 6)
                 }
-                .frame(height: 22)
-
-                TimelineView(.periodic(from: .now, by: running ? 0.1 : 3600)) { context in
-                    let left = clock.remaining(color, at: context.date)
-                    let low = left < 20
-                    VStack(spacing: 2) {
-                        Text(color.koreanName).font(.caption.weight(.semibold)).opacity(0.75)
-                        Text(ClockView.format(left))
-                            .font(.system(size: 38, weight: .bold, design: .rounded).monospacedDigit())
-                            .minimumScaleFactor(0.5)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(running ? (low ? Color.white : Theme.surface) : (low ? Theme.red : Theme.secondaryText))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 12)
-                        .fill(running ? (low ? Theme.red : Color.white) : Theme.raised))
-                    .overlay(RoundedRectangle(cornerRadius: 12)
-                        .stroke(mustPress ? Theme.green : Color.clear, lineWidth: 3))
-                }
-                .rotationEffect(.degrees(flipBlack && color == .black ? 180 : 0))
+                .frame(width: geo.size.width, height: geo.size.height)
             }
             .contentShape(Rectangle())
         }

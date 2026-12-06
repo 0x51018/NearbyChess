@@ -4,7 +4,6 @@ import UIKit
 private enum GameLayout {
     static let topBar: CGFloat = 44
     static let strip: CGFloat = 36
-    static let bigClock: CGFloat = 132
     static let playerBar: CGFloat = 54
     static let toolbar: CGFloat = 62
     static let sidePanel: CGFloat = 340
@@ -24,7 +23,9 @@ struct GameView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if geo.size.width > geo.size.height * 1.15 {
+            if vm.manualClock {
+                clockColumnLayout(geo.size)
+            } else if geo.size.width > geo.size.height * 1.15 {
                 landscape(geo.size)
             } else {
                 portrait(geo.size)
@@ -96,16 +97,11 @@ struct GameView: View {
     // MARK: Layouts
 
     private func portrait(_ size: CGSize) -> some View {
-        let header = vm.manualClock ? GameLayout.bigClock : GameLayout.strip
-        let fixed = GameLayout.topBar + header + 2 * GameLayout.playerBar + GameLayout.toolbar
+        let fixed = GameLayout.topBar + GameLayout.strip + 2 * GameLayout.playerBar + GameLayout.toolbar
         let board = max(0, min(size.width, size.height - fixed))
         return VStack(spacing: 0) {
             TopBar(title: title, icon: "xmark", action: exitTapped)
-            if vm.manualClock {
-                bigClock.frame(height: GameLayout.bigClock)
-            } else {
-                MoveStrip(san: vm.game.sanMoves, current: vm.shownPly, onSelect: vm.show)
-            }
+            MoveStrip(san: vm.game.sanMoves, current: vm.shownPly, onSelect: vm.show)
             Spacer(minLength: 0)
             playerBar(vm.bottomColor.opposite).frame(width: board)
             boardArea(board)
@@ -127,7 +123,6 @@ struct GameView: View {
             .frame(width: board)
             VStack(spacing: 0) {
                 TopBar(title: title, icon: "xmark", action: exitTapped)
-                if vm.manualClock { bigClock.frame(height: GameLayout.bigClock) }
                 Divider().overlay(Theme.raised)
                 MoveTable(san: vm.game.sanMoves, current: vm.shownPly, onSelect: vm.show)
                     .frame(maxHeight: .infinity)
@@ -143,9 +138,33 @@ struct GameView: View {
 
     // MARK: Pieces of the screen
 
-    private var bigClock: some View {
-        BigChessClock(clock: vm.clock, raised: vm.clockRaised, awaitingPress: vm.awaitingPress,
-                      flipBlack: vm.faceToFace) { vm.pressClock($0) }
+    /// Face-to-face with a manual clock: no move list; the board on the left, the clock filling the right.
+    private func clockColumnLayout(_ size: CGSize) -> some View {
+        let landscape = size.width > size.height
+        let column = landscape ? min(380, max(200, size.width * 0.3)) : max(120, size.width * 0.22)
+        let vertical = GameLayout.topBar + 2 * GameLayout.playerBar + GameLayout.toolbar + 16
+        let board = max(0, min(size.width - column - 28, size.height - vertical))
+        return VStack(spacing: 0) {
+            TopBar(title: title, icon: "xmark", action: exitTapped)
+            HStack(spacing: 12) {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    playerBar(vm.bottomColor.opposite)
+                    boardArea(board)
+                    playerBar(vm.bottomColor)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: board)
+                SideChessClock(clock: vm.clock, raised: vm.clockRaised, awaitingPress: vm.awaitingPress) {
+                    vm.pressClock($0)
+                }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxHeight: .infinity)
+            toolbar
+        }
     }
 
     private func playerBar(_ color: PieceColor) -> some View {

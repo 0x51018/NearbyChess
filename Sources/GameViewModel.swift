@@ -72,7 +72,8 @@ final class GameViewModel: ObservableObject {
         myColor = .white
         self.timeControl = timeControl
         self.orientation = orientation
-        self.manualClock = manualClock && timeControl.isTimed
+        // The press-to-switch clock is a face-to-face feature (the clock sits beside the board).
+        self.manualClock = manualClock && timeControl.isTimed && orientation == .faceToFace
         clock = ChessClock(timeControl)
     }
 
