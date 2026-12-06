@@ -290,7 +290,7 @@ struct GameView: View {
                     HStack(spacing: 10) {
                         ForEach([PieceType.queen, .rook, .bishop, .knight], id: \.self) { type in
                             Button { vm.promote(to: type) } label: {
-                                PieceView(piece: Piece(type: type, color: vm.game.position.sideToMove), size: 50)
+                                PieceView(piece: Piece(type: type, color: vm.awaitingPress ?? vm.game.position.sideToMove), size: 50)
                                     .frame(width: 66, height: 66)
                                     .background(RoundedRectangle(cornerRadius: 10).fill(Theme.lightSquare))
                             }

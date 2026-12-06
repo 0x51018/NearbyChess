@@ -661,6 +661,11 @@ struct ChessGame {
         result = .resignation(winner: color.opposite)
     }
 
+    /// The same game with the last move taken back.
+    func withoutLastMove() -> ChessGame {
+        ChessGame(replaying: moves.dropLast().map(\.uci))
+    }
+
     /// `color` ran out of time.
     mutating func flag(_ color: PieceColor) {
         guard !result.isOver else { return }

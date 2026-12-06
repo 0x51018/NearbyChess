@@ -112,5 +112,11 @@ var abandoned = ChessGame()
 abandoned.abandon(.white)
 check(abandoned.result == .abandoned(winner: .black) && abandoned.result.winner == .black, "leaving counts as a loss")
 
+var revised = ChessGame()
+for u in ["e2e4", "d7d5", "e4d5"] { _ = revised.play(Move(uci: u)!) }
+let takenBack = revised.withoutLastMove()
+check(takenBack.ply == 2 && takenBack.position[Square.parse("d5")!] == Piece(type: .pawn, color: .black)
+      && takenBack.pieceIDs.last! == revised.pieceIDs[2], "taking back a capture restores the piece and identities")
+
 print(failures == 0 ? "ENGINE_TESTS_PASS" : "ENGINE_TESTS_FAIL (\(failures))")
 exit(failures == 0 ? 0 : 1)

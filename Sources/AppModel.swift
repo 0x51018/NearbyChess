@@ -19,6 +19,8 @@ final class AppModel: ObservableObject {
     private static let nicknameKey = "nickname"
     private var autoTimer: Timer?
     private var autoMoves: [Move] = []
+    /// Simulator check: one extra drag after the scripted moves (e.g. revising before the clock is pressed).
+    private var autoDrop: Move?
 
     init() {
         if let saved = UserDefaults.standard.string(forKey: Self.nicknameKey) {
@@ -131,6 +133,7 @@ final class AppModel: ObservableObject {
         guard let role = value(after: "-autotest") else { return }
         if let name = value(after: "-nickname") { nickname = name }
         autoMoves = (value(after: "-automoves") ?? "").split(separator: ",").compactMap { Move(uci: String($0)) }
+        autoDrop = value(after: "-autodrop").flatMap(Move.init(uci:))
 
         DispatchQueue.main.async {
             switch role {
@@ -185,6 +188,11 @@ final class AppModel: ObservableObject {
         // Manual clock: press for scripted moves, but leave the last one unpressed so it can be seen.
         if let game, let side = game.awaitingPress, !autoMoves.isEmpty {
             game.pressClock(side)
+            return
+        }
+        if let game, autoMoves.isEmpty, let drop = autoDrop, game.game.ply > 0 {
+            autoDrop = nil
+            _ = game.drop(from: drop.from, to: drop.to)
             return
         }
         if let game, game.canMove, let next = autoMoves.first {

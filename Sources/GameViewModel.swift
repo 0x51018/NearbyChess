@@ -4,6 +4,8 @@ struct PromotionRequest: Identifiable {
     let id = UUID()
     let from: Int
     let to: Int
+    /// Replacing the last move before the clock is pressed.
+    var revision = false
 }
 
 /// Drives one game, either on a single device or against a nearby peer.
@@ -219,7 +221,72 @@ final class GameViewModel: ObservableObject {
 
     var targets: Set<Int> {
         guard let selected, isLive else { return [] }
+        if canRevise, let last = game.lastMove {
+            var squares = Set(revisionMoves(from: baseSquare(selected)).map(\.to))
+            if selected == last.to { squares.insert(last.from) }  // put it back
+            return squares
+        }
         return Set(game.legalMoves(from: selected).map(\.to))
+    }
+
+    // MARK: Revising before the clock is pressed
+
+    /// Manual clock: until the mover presses their clock, they may take the move back or play another one.
+    var canRevise: Bool {
+        manualClock && awaitingPress != nil && isLive && !game.result.isOver && game.ply > 0
+    }
+
+    /// Board square in the position before the last move: the moved piece maps back to where it came from.
+    private func baseSquare(_ square: Int) -> Int {
+        guard let last = game.lastMove else { return square }
+        return square == last.to ? last.from : square
+    }
+
+    private func revisionMoves(from square: Int) -> [Move] {
+        game.positions[game.ply - 1].legalMoves().filter { $0.from == square }
+    }
+
+    private func isMoversPiece(_ square: Int) -> Bool {
+        guard let mover = awaitingPress, let piece = game.position[square] else { return false }
+        return piece.color == mover
+    }
+
+    private func undoLastMove() {
+        game = game.withoutLastMove()
+        awaitingPress = nil  // the mover's clock keeps running; it's simply their turn again
+        selected = nil
+    }
+
+    private func revise(to move: Move) {
+        guard let mover = awaitingPress else { return }
+        var replaced = game.withoutLastMove()
+        guard replaced.play(move) else { return }
+        game = replaced
+        selected = nil
+        if !game.result.isOver { awaitingPress = mover }
+        if let san = game.sanMoves.last { MainActor.assumeIsolated { Feedback.shared.moved(san: san) } }
+    }
+
+    /// Tap handling while a move may still be revised. Returns true if it handled the tap.
+    private func reviseTap(_ square: Int) -> Bool {
+        guard canRevise, let last = game.lastMove else { return false }
+        if let selected {
+            if selected == last.to && square == last.from {
+                undoLastMove()
+                return true
+            }
+            let candidates = revisionMoves(from: baseSquare(selected)).filter { $0.to == square }
+            if candidates.count > 1 {
+                promotion = PromotionRequest(from: baseSquare(selected), to: square, revision: true)
+                return true
+            }
+            if let move = candidates.first {
+                revise(to: move)
+                return true
+            }
+        }
+        selected = isMoversPiece(square) && selected != square ? square : nil
+        return true
     }
 
     var checkSquare: Int? {
@@ -256,6 +323,7 @@ final class GameViewModel: ObservableObject {
     // MARK: Board input
 
     func tap(_ square: Int) {
+        if reviseTap(square) { return }
         guard canMove else {
             selected = nil
             return
@@ -286,11 +354,29 @@ final class GameViewModel: ObservableObject {
     }
 
     func canDrag(_ square: Int) -> Bool {
+        if canRevise { return isMoversPiece(square) }
         guard canMove, let piece = game.position[square] else { return false }
         return piece.color == game.position.sideToMove
     }
 
     func drop(from: Int, to: Int) -> DropResult {
+        if canRevise, let last = game.lastMove {
+            if from == last.to && to == last.from {
+                undoLastMove()
+                return .moved
+            }
+            let candidates = revisionMoves(from: baseSquare(from)).filter { $0.to == to }
+            if candidates.count > 1 {
+                promotion = PromotionRequest(from: baseSquare(from), to: to, revision: true)
+                return .pending
+            }
+            if let move = candidates.first {
+                revise(to: move)
+                return .moved
+            }
+            selected = from
+            return .rejected
+        }
         let candidates = game.legalMoves(from: from).filter { $0.to == to }
         if candidates.count > 1 {
             promotion = PromotionRequest(from: from, to: to)
@@ -308,7 +394,8 @@ final class GameViewModel: ObservableObject {
     func promote(to type: PieceType) {
         guard let request = promotion else { return }
         promotion = nil
-        commit(Move(request.from, request.to, promotion: type))
+        let move = Move(request.from, request.to, promotion: type)
+        if request.revision { revise(to: move) } else { commit(move) }
     }
 
     /// Plays a move as if the current player entered it (used by automated checks).
