@@ -148,20 +148,7 @@ struct LobbyView: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
-            if !peer.log.isEmpty {
-                DisclosureGroup("연결 기록") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(peer.log.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                        }
-                    }
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(.top, 6)
-                }
-            }
+            ConnectionLogView(peer: peer)
             Spacer()
             Text("한 사람이 방을 열고, 다른 사람이 ‘방 찾기’ 목록에서 참가하세요. 두 기기 모두 Wi-Fi가 켜져 있어야 합니다(네트워크 연결은 필요 없음). 처음 실행하면 ‘로컬 네트워크’ 접근 허용을 물어보니 허용해 주세요.")
                 .font(.footnote)
@@ -240,6 +227,27 @@ struct LobbyView: View {
     }
 }
 
+struct ConnectionLogView: View {
+    @ObservedObject var peer: PeerSession
+
+    var body: some View {
+        if !peer.log.isEmpty {
+            DisclosureGroup("연결 기록") {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(peer.log.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                    }
+                }
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .padding(.top, 6)
+            }
+        }
+    }
+}
+
 // MARK: - Game
 
 struct GameView: View {
@@ -313,6 +321,9 @@ struct SidePanel: View {
             if vm.opponentLeft {
                 Label("상대와 연결이 끊겼습니다.", systemImage: "wifi.exclamationmark")
                     .foregroundStyle(.orange)
+                if let peer = model.peer {
+                    ConnectionLogView(peer: peer)
+                }
             }
             if let notice = vm.notice {
                 Text(notice).font(.callout).foregroundStyle(.orange)

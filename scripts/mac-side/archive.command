@@ -36,9 +36,13 @@ print "구성 중… (build $build)"
 print "Archive 생성 중… 키체인 접근 창이 뜨면 '항상 허용'을 눌러 주세요."
 xcodebuild -quiet -allowProvisioningUpdates \
   -authenticationKeyPath "$key_path" -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer_id" \
-  -project "$project_dir/build-ios/NearbyChess.xcodeproj" -scheme NearbyChess -configuration Release \
+  -project "$project_dir/build-ios/NearbyChess.xcodeproj" -scheme NearbyChess -configuration RelWithDebInfo \
   -destination 'generic/platform=iOS' -archivePath "$archive" archive > "$log" 2>&1 \
   || fail "archive step; see archive-b$build.log"
+
+# CMake's build directory keeps the dSYM outside the archive; copy it in for crash symbolication.
+dsym="$project_dir/build-ios/RelWithDebInfo-iphoneos/NearbyChess.app.dSYM"
+[[ -d "$dsym" ]] && cp -R "$dsym" "$archive/dSYMs/"
 
 codesign --verify --deep --strict "$archive/Products/Applications/NearbyChess.app" 2>>"$log" \
   || fail "codesign verification"

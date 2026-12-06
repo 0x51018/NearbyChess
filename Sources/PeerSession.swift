@@ -91,12 +91,13 @@ final class PeerSession: NSObject, ObservableObject {
     func startBrowsing() {
         stopAdvertising()
         isHost = false
+        status = .browsing
+        guard browser == nil else { return }
         foundPeers = []
         let browser = MCNearbyServiceBrowser(peer: myPeerID, serviceType: Self.serviceType)
         browser.delegate = self
         browser.startBrowsingForPeers()
         self.browser = browser
-        status = .browsing
         record("방 찾기 시작")
     }
 
@@ -118,8 +119,17 @@ final class PeerSession: NSObject, ObservableObject {
     }
 
     func join(_ peer: MCPeerID) {
-        guard let browser else { return }
         lastError = nil
+        joinAttemptsLeft = 1
+        invite(peer)
+    }
+
+    private var joinAttemptsLeft = 0
+    private var joiningPeer: MCPeerID?
+
+    private func invite(_ peer: MCPeerID) {
+        guard let browser else { return }
+        joiningPeer = peer
         browser.invitePeer(peer, to: session, withContext: nil, timeout: 30)
         status = .connecting(peer.displayName)
         record("\(peer.displayName)에게 참가 요청")
@@ -168,8 +178,10 @@ extension PeerSession: MCSessionDelegate {
             self.record("\(peerID.displayName): \(stateName)")
             switch state {
             case .connected:
-                self.stopAdvertising()
-                self.stopBrowsing()
+                // Keep advertising/browsing for the whole game: without either, iOS can tear down the
+                // peer-to-peer Wi-Fi link a few seconds later and the session drops.
+                // Extra invitations are rejected while someone is connected.
+                self.joiningPeer = nil
                 self.status = .connected(peerID.displayName)
                 if self.isHost && !self.gameStarted {
                     self.gameStarted = true
@@ -181,8 +193,17 @@ extension PeerSession: MCSessionDelegate {
                     self.status = .idle
                     self.onDisconnect?()
                 } else if case .connecting = self.status {
-                    self.lastError = "연결하지 못했습니다. 다시 시도해 주세요."
-                    self.startBrowsing()
+                    if self.joinAttemptsLeft > 0, let peer = self.joiningPeer, self.foundPeers.contains(peer) {
+                        self.joinAttemptsLeft -= 1
+                        self.record("다시 시도합니다")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            if case .connecting = self.status { self.invite(peer) }
+                        }
+                    } else {
+                        self.joiningPeer = nil
+                        self.lastError = "연결하지 못했습니다. 다시 시도해 주세요."
+                        self.status = .browsing
+                    }
                 } else if self.isHost {
                     // A guest dropped before the game started: keep the room open.
                     if self.advertiser == nil { self.host(as: self.hostColor) }
