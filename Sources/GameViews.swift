@@ -23,15 +23,15 @@ struct GameView: View {
 
     var body: some View {
         GeometryReader { geo in
-            // The side clock is designed for an iPad lying flat in landscape; elsewhere the player bars act as the clock.
-            if vm.manualClock && (geo.size.width > geo.size.height * 1.15
-                                   || ProcessInfo.processInfo.arguments.contains("-sideclock")) {
-                clockColumnLayout(geo.size)
-            } else if geo.size.width > geo.size.height * 1.15 {
-                landscape(geo.size)
-            } else {
-                portrait(geo.size)
-            }
+            // Face-to-face on iPad always uses the landscape layout: in portrait it is drawn turned 90°,
+            // so White and Black sit along the two long sides just as they would in landscape.
+            let sideways = vm.faceToFace && UIDevice.current.userInterfaceIdiom == .pad
+                && geo.size.height > geo.size.width
+            let size = sideways ? CGSize(width: geo.size.height, height: geo.size.width) : geo.size
+            layout(for: size)
+                .frame(width: size.width, height: size.height)
+                .rotationEffect(.degrees(sideways ? 90 : 0))
+                .frame(width: geo.size.width, height: geo.size.height)
         }
         .overlay { promotionPicker }
         .alert("기권할까요?", isPresented: $confirmResign) {
@@ -97,6 +97,18 @@ struct GameView: View {
     }
 
     // MARK: Layouts
+
+    @ViewBuilder
+    private func layout(for size: CGSize) -> some View {
+        let wide = size.width > size.height * 1.15
+        if vm.manualClock && (wide || ProcessInfo.processInfo.arguments.contains("-sideclock")) {
+            clockColumnLayout(size)
+        } else if wide {
+            landscape(size)
+        } else {
+            portrait(size)
+        }
+    }
 
     private func portrait(_ size: CGSize) -> some View {
         let fixed = GameLayout.topBar + GameLayout.strip + 2 * GameLayout.playerBar + GameLayout.toolbar

@@ -571,7 +571,7 @@ struct LocalSetupView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("체스 타이머 직접 누르기").foregroundStyle(Theme.text)
                                     Text(timeControl.isTimed
-                                         ? "iPad 가로 화면에서 판 옆에 큰 시계를 둡니다. 수를 둔 뒤 자기 쪽 시계를 눌러야 상대 시계가 흐릅니다. 세로 화면에서는 플레이어 바가 시계가 됩니다."
+                                         ? "판 옆에 큰 시계를 둡니다. 수를 둔 뒤 자기 쪽 시계를 눌러야 상대 시계가 흐릅니다. 기보는 숨겨집니다."
                                          : "시간 제한을 고르면 켤 수 있습니다.")
                                         .font(.caption).foregroundStyle(Theme.mutedText)
                                 }

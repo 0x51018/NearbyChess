@@ -88,7 +88,7 @@ enum LocalOrientation: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .fixed: return "백이 항상 아래쪽에 있습니다."
-        case .faceToFace: return "기기를 눕혀 마주 앉을 때: 흑 기물과 흑 쪽 정보가 맞은편을 향합니다."
+        case .faceToFace: return "기기를 눕혀 마주 앉을 때: 흑 기물과 흑 쪽 정보가 맞은편을 향합니다. iPad는 세로로 두어도 가로 배치로 보여 줍니다."
         case .rotate: return "둘 차례인 사람이 항상 아래쪽에 오도록 판을 돌립니다."
         }
     }
