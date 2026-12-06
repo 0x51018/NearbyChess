@@ -1,0 +1,6 @@
+build-*/
+build-*.log
+*.xcarchive
+*.p8
+issuer-id.txt
+.DS_Store

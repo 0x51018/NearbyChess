@@ -1,0 +1,210 @@
+import Foundation
+import MultipeerConnectivity
+
+/// Messages exchanged between the two devices. Every message is JSON over a reliable MCSession channel.
+struct NetMessage: Codable {
+    enum Kind: String, Codable {
+        case start, move, resign, drawOffer, drawAccept, drawDecline, rematchRequest, rematchAccept, rematchDecline
+    }
+
+    var kind: Kind
+    var move: Move?
+    var ply: Int?
+    var color: PieceColor?
+
+    init(kind: Kind, move: Move? = nil, ply: Int? = nil, color: PieceColor? = nil) {
+        self.kind = kind
+        self.move = move
+        self.ply = ply
+        self.color = color
+    }
+}
+
+/// Nearby discovery and connection over Bluetooth / peer-to-peer Wi-Fi (no router or internet needed).
+/// All published state is mutated on the main queue.
+final class PeerSession: NSObject, ObservableObject {
+    static let serviceType = "nearbychess"
+
+    enum Status: Equatable {
+        case idle
+        case hosting
+        case browsing
+        case connecting(String)
+        case connected(String)
+    }
+
+    @Published private(set) var status: Status = .idle
+    @Published private(set) var foundPeers: [MCPeerID] = []
+    @Published var lastError: String?
+
+    let myPeerID: MCPeerID
+    private let session: MCSession
+    private var advertiser: MCNearbyServiceAdvertiser?
+    private var browser: MCNearbyServiceBrowser?
+    private var hostColor: PieceColor = .white
+    private var isHost = false
+    private var gameStarted = false
+
+    var onGameStart: ((PieceColor, String) -> Void)?
+    var onMessage: ((NetMessage) -> Void)?
+    var onDisconnect: (() -> Void)?
+
+    init(displayName: String) {
+        myPeerID = MCPeerID(displayName: displayName)
+        session = MCSession(peer: myPeerID, securityIdentity: nil, encryptionPreference: .required)
+        super.init()
+        session.delegate = self
+    }
+
+    func startBrowsing() {
+        stopAdvertising()
+        isHost = false
+        foundPeers = []
+        let browser = MCNearbyServiceBrowser(peer: myPeerID, serviceType: Self.serviceType)
+        browser.delegate = self
+        browser.startBrowsingForPeers()
+        self.browser = browser
+        status = .browsing
+    }
+
+    func host(as color: PieceColor) {
+        stopBrowsing()
+        isHost = true
+        hostColor = color
+        lastError = nil
+        let advertiser = MCNearbyServiceAdvertiser(peer: myPeerID, discoveryInfo: nil, serviceType: Self.serviceType)
+        advertiser.delegate = self
+        advertiser.startAdvertisingPeer()
+        self.advertiser = advertiser
+        status = .hosting
+    }
+
+    func cancelHosting() {
+        startBrowsing()
+    }
+
+    func join(_ peer: MCPeerID) {
+        guard let browser else { return }
+        lastError = nil
+        browser.invitePeer(peer, to: session, withContext: nil, timeout: 20)
+        status = .connecting(peer.displayName)
+    }
+
+    func stop() {
+        onGameStart = nil
+        onMessage = nil
+        onDisconnect = nil
+        stopAdvertising()
+        stopBrowsing()
+        session.disconnect()
+        status = .idle
+    }
+
+    func send(_ message: NetMessage) {
+        guard !session.connectedPeers.isEmpty, let data = try? JSONEncoder().encode(message) else { return }
+        do {
+            try session.send(data, toPeers: session.connectedPeers, with: .reliable)
+        } catch {
+            DispatchQueue.main.async { self.lastError = "전송 실패: \(error.localizedDescription)" }
+        }
+    }
+
+    private func stopAdvertising() {
+        advertiser?.stopAdvertisingPeer()
+        advertiser = nil
+    }
+
+    private func stopBrowsing() {
+        browser?.stopBrowsingForPeers()
+        browser = nil
+    }
+}
+
+extension PeerSession: MCSessionDelegate {
+    func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
+        DispatchQueue.main.async {
+            switch state {
+            case .connected:
+                self.stopAdvertising()
+                self.stopBrowsing()
+                self.status = .connected(peerID.displayName)
+                if self.isHost && !self.gameStarted {
+                    self.gameStarted = true
+                    self.send(NetMessage(kind: .start, color: self.hostColor.opposite))
+                    self.onGameStart?(self.hostColor, peerID.displayName)
+                }
+            case .notConnected:
+                if self.gameStarted {
+                    self.status = .idle
+                    self.onDisconnect?()
+                } else if case .connecting = self.status {
+                    self.lastError = "연결하지 못했습니다. 다시 시도해 주세요."
+                    self.startBrowsing()
+                } else if self.isHost {
+                    // A guest dropped before the game started: keep the room open.
+                    if self.advertiser == nil { self.host(as: self.hostColor) }
+                }
+            case .connecting:
+                break
+            @unknown default:
+                break
+            }
+        }
+    }
+
+    func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
+        guard let message = try? JSONDecoder().decode(NetMessage.self, from: data) else { return }
+        DispatchQueue.main.async {
+            if message.kind == .start {
+                guard !self.gameStarted, let color = message.color else { return }
+                self.gameStarted = true
+                self.onGameStart?(color, peerID.displayName)
+            } else {
+                self.onMessage?(message)
+            }
+        }
+    }
+
+    func session(_ session: MCSession, didReceive stream: InputStream, withName streamName: String, fromPeer peerID: MCPeerID) {}
+
+    func session(_ session: MCSession, didStartReceivingResourceWithName resourceName: String,
+                 fromPeer peerID: MCPeerID, with progress: Progress) {}
+
+    func session(_ session: MCSession, didFinishReceivingResourceWithName resourceName: String,
+                 fromPeer peerID: MCPeerID, at localURL: URL?, withError error: Error?) {}
+}
+
+extension PeerSession: MCNearbyServiceAdvertiserDelegate {
+    func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didReceiveInvitationFromPeer peerID: MCPeerID,
+                    withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void) {
+        // One opponent per room: accept only while nobody is connected.
+        invitationHandler(session.connectedPeers.isEmpty, session)
+    }
+
+    func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
+        DispatchQueue.main.async {
+            self.lastError = "방을 열지 못했습니다: \(error.localizedDescription)"
+            self.status = .idle
+        }
+    }
+}
+
+extension PeerSession: MCNearbyServiceBrowserDelegate {
+    func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String: String]?) {
+        DispatchQueue.main.async {
+            if !self.foundPeers.contains(peerID) { self.foundPeers.append(peerID) }
+        }
+    }
+
+    func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
+        DispatchQueue.main.async {
+            self.foundPeers.removeAll { $0 == peerID }
+        }
+    }
+
+    func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: Error) {
+        DispatchQueue.main.async {
+            self.lastError = "주변 기기를 찾지 못했습니다: \(error.localizedDescription)"
+        }
+    }
+}

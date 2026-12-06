@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.25)
+
+set(CMAKE_SYSTEM_NAME iOS)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "17.0" CACHE STRING "Minimum iOS version")
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architecture")
+set(CMAKE_Swift_LANGUAGE_VERSION 5)
+
+project(NearbyChess LANGUAGES Swift)
+
+if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
+    message(FATAL_ERROR "Generate this iOS app with CMake's Xcode generator")
+endif()
+
+set(IOS_BUNDLE_ID "com.younhj.nearbychess" CACHE STRING "App Store Connect bundle ID")
+set(IOS_DEVELOPMENT_TEAM "" CACHE STRING "Apple Developer Program team ID")
+# Bump APP_BUILD for every TestFlight upload.
+set(APP_VERSION "1.0")
+set(APP_BUILD "1")
+
+file(GLOB APP_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Sources/*.swift")
+
+add_executable(NearbyChess MACOSX_BUNDLE
+    ${APP_SOURCES}
+    Resources/Assets.xcassets
+)
+
+set_source_files_properties(Resources/Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+
+set_target_properties(NearbyChess PROPERTIES
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Info.plist.in"
+    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${IOS_BUNDLE_ID}"
+    XCODE_ATTRIBUTE_MARKETING_VERSION "${APP_VERSION}"
+    XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION "${APP_BUILD}"
+    XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+    XCODE_ATTRIBUTE_SWIFT_VERSION "5"
+    XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
+    XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${IOS_DEVELOPMENT_TEAM}"
+    XCODE_ATTRIBUTE_SKIP_INSTALL "NO"
+    XCODE_ATTRIBUTE_INSTALL_PATH "/Applications"
+    XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks"
+    XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
+    XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym"
+)
