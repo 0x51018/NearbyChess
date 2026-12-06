@@ -26,6 +26,8 @@ struct RootView: View {
                 if let peer = model.peer { LobbyView(peer: peer) }
             case .computerSetup:
                 ComputerSetupView()
+            case .localSetup:
+                LocalSetupView()
             case .settings:
                 SettingsView()
             case .game:
@@ -89,7 +91,7 @@ struct MenuView: View {
                     }
                     .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 74))
 
-                    Button { model.startLocalGame() } label: {
+                    Button { model.openLocalSetup() } label: {
                         MenuButtonLabel(icon: "person.2.fill", title: "한 기기에서 2인 대국",
                                         subtitle: "한 화면에서 번갈아 두기")
                     }
@@ -279,6 +281,7 @@ struct LobbyView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var peer: PeerSession
     @State private var colorChoice: ColorChoice = .white
+    @AppStorage("nearbyTime") private var timeID = TimeControl(base: 600, increment: 0).id
 
     private var isConnecting: Bool {
         if case .connecting = peer.status { return true }
@@ -322,14 +325,18 @@ struct LobbyView: View {
                     ProgressView().tint(Theme.green)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("상대가 참가하기를 기다리는 중…").foregroundStyle(Theme.text)
-                        Text("방 이름: \(peer.myPeerID.displayName)").font(.caption).foregroundStyle(Theme.mutedText)
+                        Text("방 이름: \(peer.myPeerID.displayName) · \((TimeControl(id: timeID) ?? .unlimited).longLabel)")
+                            .font(.caption).foregroundStyle(Theme.mutedText)
                     }
                 }
                 Button("방 닫기") { peer.cancelHosting() }
                     .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 46))
             } else {
                 ColorChoicePicker(selection: $colorChoice)
-                Button("방 열기") { peer.host(as: colorChoice.resolve()) }
+                TimeControlField(selection: TimeControl.binding($timeID, default: .unlimited))
+                Button("방 열기") {
+                    peer.host(as: colorChoice.resolve(), timeControl: TimeControl(id: timeID) ?? .unlimited)
+                }
                     .buttonStyle(ChunkyButtonStyle())
                     .disabled(isConnecting)
             }
@@ -453,6 +460,7 @@ struct ComputerSetupView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("computerLevel") private var levelNumber = 3
     @AppStorage("computerColor") private var colorChoice: ColorChoice = .white
+    @AppStorage("computerTime") private var timeID = TimeControl.unlimited.id
 
     private var level: ComputerLevel { ComputerLevel.level(levelNumber) }
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
@@ -495,10 +503,50 @@ struct ComputerSetupView: View {
                     }
                     .card()
 
-                    Button("대국 시작") { model.startComputerGame(level: level, color: colorChoice.resolve()) }
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("시간").font(.headline).foregroundStyle(Theme.text)
+                        TimeControlField(selection: TimeControl.binding($timeID, default: .unlimited))
+                    }
+                    .card()
+
+                    Button("대국 시작") {
+                        model.startComputerGame(level: level, color: colorChoice.resolve(),
+                                                timeControl: TimeControl(id: timeID) ?? .unlimited)
+                    }
                         .buttonStyle(ChunkyButtonStyle())
 
-                    Text("Stockfish는 기기 안에서 실행됩니다. 대국 중 ‘무르기’로 마지막 수를 되돌릴 수 있습니다.")
+                    Text("Stockfish는 기기 안에서 실행됩니다. 시간 제한이 없는 대국에서는 ‘무르기’로 마지막 수를 되돌릴 수 있습니다.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.mutedText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(16)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+// MARK: - Local setup
+
+struct LocalSetupView: View {
+    @EnvironmentObject private var model: AppModel
+    @AppStorage("localTime") private var timeID = TimeControl.unlimited.id
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(title: "한 기기에서 2인 대국") { model.backToMenu() }
+            ScrollView {
+                VStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("시간").font(.headline).foregroundStyle(Theme.text)
+                        TimeControlPicker(selection: TimeControl.binding($timeID, default: .unlimited))
+                    }
+                    .card()
+                    Button("대국 시작") { model.startLocalGame(timeControl: TimeControl(id: timeID) ?? .unlimited) }
+                        .buttonStyle(ChunkyButtonStyle())
+                    Text("백이 첫 수를 둔 뒤부터 시계가 흐릅니다. 수를 두면 상대 시계로 넘어갑니다.")
                         .font(.footnote)
                         .foregroundStyle(Theme.mutedText)
                         .frame(maxWidth: .infinity, alignment: .leading)

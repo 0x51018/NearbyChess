@@ -2,7 +2,7 @@ import Foundation
 
 /// App-level navigation, the nickname, saved games and the shared nearby session.
 final class AppModel: ObservableObject {
-    enum Screen { case menu, lobby, computerSetup, game, history, settings }
+    enum Screen { case menu, lobby, computerSetup, localSetup, game, history, settings }
 
     @Published var screen: Screen = .menu
     @Published private(set) var peer: PeerSession?
@@ -41,16 +41,20 @@ final class AppModel: ObservableObject {
     func openLobby() {
         peer?.stop()
         let session = PeerSession(displayName: displayName)
-        session.onGameStart = { [weak self, weak session] color, opponent in
+        session.onGameStart = { [weak self, weak session] color, opponent, control in
             guard let self, let session else { return }
-            self.begin(GameViewModel(myColor: color, opponentName: opponent, peer: session))
+            self.begin(GameViewModel(myColor: color, opponentName: opponent, peer: session, timeControl: control))
         }
         peer = session
         screen = .lobby
     }
 
-    func startLocalGame() {
-        begin(GameViewModel())
+    func openLocalSetup() {
+        screen = .localSetup
+    }
+
+    func startLocalGame(timeControl: TimeControl = .unlimited) {
+        begin(GameViewModel(timeControl: timeControl))
     }
 
     func openSettings() {
@@ -61,8 +65,8 @@ final class AppModel: ObservableObject {
         screen = .computerSetup
     }
 
-    func startComputerGame(level: ComputerLevel, color: PieceColor) {
-        begin(GameViewModel(computer: level, humanColor: color))
+    func startComputerGame(level: ComputerLevel, color: PieceColor, timeControl: TimeControl = .unlimited) {
+        begin(GameViewModel(computer: level, humanColor: color, timeControl: timeControl))
     }
 
     private func begin(_ vm: GameViewModel) {
@@ -117,7 +121,7 @@ final class AppModel: ObservableObject {
 
         DispatchQueue.main.async {
             switch role {
-            case "local": self.startLocalGame()
+            case "local": self.startLocalGame(timeControl: value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited)
             case "host":
                 self.openLobby()
                 self.peer?.host(as: .white)
@@ -129,7 +133,8 @@ final class AppModel: ObservableObject {
             case "settings": self.openSettings()
             case "computer":
                 let level = ComputerLevel.level(Int(value(after: "-level") ?? "3") ?? 3)
-                self.startComputerGame(level: level, color: value(after: "-color") == "black" ? .black : .white)
+                self.startComputerGame(level: level, color: value(after: "-color") == "black" ? .black : .white,
+                                       timeControl: value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited)
             case "review":
                 self.openHistory()
                 self.reviewing = self.store.records.first

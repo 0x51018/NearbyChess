@@ -288,6 +288,8 @@ struct PlayerBar: View {
     var isTurn = false
     var inCheck = false
     var thinking = false
+    /// Shown instead of the turn pill in timed games.
+    var clock: ChessClock?
 
     var body: some View {
         let captured = position.captured(by: color)
@@ -315,7 +317,23 @@ struct PlayerBar: View {
                 .animation(.easeOut(duration: 0.2), value: captured.count)
             }
             Spacer(minLength: 8)
-            statusPill
+            if let clock {
+                HStack(spacing: 8) {
+                    if inCheck {
+                        Text("체크")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 8)
+                            .frame(height: 24)
+                            .background(Capsule().fill(Theme.red))
+                    } else if thinking {
+                        ProgressView().controlSize(.small).tint(Theme.secondaryText)
+                    }
+                    ClockView(clock: clock, color: color)
+                }
+            } else {
+                statusPill
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: 54)

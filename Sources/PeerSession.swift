@@ -4,19 +4,26 @@ import MultipeerConnectivity
 /// Messages exchanged between the two devices. Every message is JSON over a reliable MCSession channel.
 struct NetMessage: Codable {
     enum Kind: String, Codable {
-        case start, move, resign, drawOffer, drawAccept, drawDecline, rematchRequest, rematchAccept, rematchDecline
+        case start, move, resign, drawOffer, drawAccept, drawDecline, rematchRequest, rematchAccept, rematchDecline, flag
     }
 
     var kind: Kind
     var move: Move?
     var ply: Int?
     var color: PieceColor?
+    /// Time-control id ("180+2") in `start`.
+    var timeControl: String?
+    /// Mover's remaining seconds after a `move` (incl. increment), so both clocks agree.
+    var clock: Double?
 
-    init(kind: Kind, move: Move? = nil, ply: Int? = nil, color: PieceColor? = nil) {
+    init(kind: Kind, move: Move? = nil, ply: Int? = nil, color: PieceColor? = nil,
+         timeControl: String? = nil, clock: Double? = nil) {
         self.kind = kind
         self.move = move
         self.ply = ply
         self.color = color
+        self.timeControl = timeControl
+        self.clock = clock
     }
 }
 
@@ -44,10 +51,11 @@ final class PeerSession: NSObject, ObservableObject {
     private var advertiser: MCNearbyServiceAdvertiser?
     private var browser: MCNearbyServiceBrowser?
     private var hostColor: PieceColor = .white
+    private var hostTimeControl: TimeControl = .unlimited
     private var isHost = false
     private var gameStarted = false
 
-    var onGameStart: ((PieceColor, String) -> Void)?
+    var onGameStart: ((PieceColor, String, TimeControl) -> Void)?
     var onMessage: ((NetMessage) -> Void)?
     var onDisconnect: (() -> Void)?
 
@@ -101,10 +109,11 @@ final class PeerSession: NSObject, ObservableObject {
         record("방 찾기 시작")
     }
 
-    func host(as color: PieceColor) {
+    func host(as color: PieceColor, timeControl: TimeControl = .unlimited) {
         stopBrowsing()
         isHost = true
         hostColor = color
+        hostTimeControl = timeControl
         lastError = nil
         let advertiser = MCNearbyServiceAdvertiser(peer: myPeerID, discoveryInfo: nil, serviceType: Self.serviceType)
         advertiser.delegate = self
@@ -185,8 +194,9 @@ extension PeerSession: MCSessionDelegate {
                 self.status = .connected(peerID.displayName)
                 if self.isHost && !self.gameStarted {
                     self.gameStarted = true
-                    self.send(NetMessage(kind: .start, color: self.hostColor.opposite))
-                    self.onGameStart?(self.hostColor, peerID.displayName)
+                    self.send(NetMessage(kind: .start, color: self.hostColor.opposite,
+                                         timeControl: self.hostTimeControl.id))
+                    self.onGameStart?(self.hostColor, peerID.displayName, self.hostTimeControl)
                 }
             case .notConnected:
                 if self.gameStarted {
@@ -206,7 +216,7 @@ extension PeerSession: MCSessionDelegate {
                     }
                 } else if self.isHost {
                     // A guest dropped before the game started: keep the room open.
-                    if self.advertiser == nil { self.host(as: self.hostColor) }
+                    if self.advertiser == nil { self.host(as: self.hostColor, timeControl: self.hostTimeControl) }
                 }
             case .connecting:
                 break
@@ -222,7 +232,8 @@ extension PeerSession: MCSessionDelegate {
             if message.kind == .start {
                 guard !self.gameStarted, let color = message.color else { return }
                 self.gameStarted = true
-                self.onGameStart?(color, peerID.displayName)
+                let control = message.timeControl.flatMap(TimeControl.init(id:)) ?? .unlimited
+                self.onGameStart?(color, peerID.displayName, control)
             } else {
                 self.onMessage?(message)
             }

@@ -17,6 +17,8 @@ struct GameRecord: Codable, Identifiable, Hashable {
     var resultText: String
     /// White's expected score (0...1) for each position, index 0 = start. Filled by Stockfish analysis.
     var whiteChances: [Double]?
+    /// e.g. "3분 | 2"; nil for untimed games.
+    var timeControl: String? = nil
 
     var title: String { mode == .local ? "2인 대국" : "vs \(opponentName ?? "상대")" }
 

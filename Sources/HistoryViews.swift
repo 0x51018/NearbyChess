@@ -52,7 +52,8 @@ struct HistoryRow: View {
             ResultBadge(badge: record.badge)
             VStack(alignment: .leading, spacing: 3) {
                 Text(record.title).font(.headline).foregroundStyle(Theme.text)
-                Text("\(Self.dateFormatter.string(from: record.date)) · \(record.fullMoves)수 · \(record.resultText)")
+                Text([Self.dateFormatter.string(from: record.date), record.timeControl, "\(record.fullMoves)수", record.resultText]
+                        .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)

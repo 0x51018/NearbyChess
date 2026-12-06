@@ -115,7 +115,7 @@ final class Stockfish {
     }
 
     /// Picks a move at the given strength (for playing against the computer), on the main queue.
-    func bestMove(fen: String, level: ComputerLevel, completion: @escaping (Move?) -> Void) {
+    func bestMove(fen: String, level: ComputerLevel, maxMovetime: Int? = nil, completion: @escaping (Move?) -> Void) {
         queue.async {
             guard self.startIfNeeded() else {
                 DispatchQueue.main.async { completion(nil) }
@@ -123,10 +123,12 @@ final class Stockfish {
             }
             self.send("setoption name Skill Level value \(level.skill)")
             self.send("position fen \(fen)")
-            if let depth = level.depth {
+            if let depth = level.depth, maxMovetime == nil {
                 self.send("go depth \(depth)")
+            } else if let depth = level.depth, let cap = maxMovetime {
+                self.send("go depth \(depth) movetime \(cap)")
             } else {
-                self.send("go movetime \(level.movetime)")
+                self.send("go movetime \(min(level.movetime, maxMovetime ?? level.movetime))")
             }
             var move: Move?
             while let line = self.nextLine(timeout: 20) {

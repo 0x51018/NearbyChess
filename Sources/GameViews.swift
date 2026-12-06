@@ -16,7 +16,10 @@ struct GameView: View {
     @State private var confirmExit = false
     @State private var showLog = false
 
-    private var title: String { vm.playsOneSide ? "vs \(vm.opponentName)" : "2인 대국" }
+    private var title: String {
+        let base = vm.playsOneSide ? "vs \(vm.opponentName)" : "2인 대국"
+        return vm.isTimed ? "\(base) · \(vm.timeControl.label)" : base
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -139,7 +142,8 @@ struct GameView: View {
         return PlayerBar(name: vm.name(of: color), color: color, position: position,
                          isTurn: live && position.sideToMove == color,
                          inCheck: vm.checkSquare != nil && position.sideToMove == color,
-                         thinking: vm.computerThinking && color != vm.myColor)
+                         thinking: vm.computerThinking && color != vm.myColor,
+                         clock: vm.isTimed ? vm.clock : nil)
     }
 
     private func boardArea(_ size: CGFloat) -> some View {
@@ -181,7 +185,9 @@ struct GameView: View {
             if over || vm.opponentLeft {
                 if vm.isComputer {
                     ToolbarButton(icon: "arrow.clockwise", label: "새 게임") { vm.requestRematch() }
-                    ToolbarButton(icon: "arrow.uturn.backward", label: "무르기", disabled: !vm.canTakeBack) { vm.takeBack() }
+                    if !vm.isTimed {
+                        ToolbarButton(icon: "arrow.uturn.backward", label: "무르기", disabled: !vm.canTakeBack) { vm.takeBack() }
+                    }
                 } else if !vm.isOnline {
                     ToolbarButton(icon: "arrow.clockwise", label: "새 게임") { vm.requestRematch() }
                 } else if !vm.opponentLeft {
@@ -192,7 +198,9 @@ struct GameView: View {
             } else {
                 ToolbarButton(icon: "flag", label: "기권") { confirmResign = true }
                 if vm.isComputer {
-                    ToolbarButton(icon: "arrow.uturn.backward", label: "무르기", disabled: !vm.canTakeBack) { vm.takeBack() }
+                    if !vm.isTimed {
+                        ToolbarButton(icon: "arrow.uturn.backward", label: "무르기", disabled: !vm.canTakeBack) { vm.takeBack() }
+                    }
                 } else {
                     ToolbarButton(icon: "equal.square", label: vm.drawOfferPending ? "제안함" : "무승부",
                                   disabled: vm.drawOfferPending) { vm.offerDraw() }

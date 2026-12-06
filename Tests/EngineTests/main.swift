@@ -98,5 +98,15 @@ let occupied = enPassant.position.board.indices.filter { enPassant.position[$0] 
 check(occupied.allSatisfy { afterEP[$0] != nil } && Set(occupied.compactMap { afterEP[$0] }).count == occupied.count,
       "every piece has a unique identity")
 
+// Time-out results
+var flagged = ChessGame()
+_ = flagged.play(Move(uci: "e2e4")!)
+flagged.flag(.black)
+check(flagged.result == .timeout(winner: .white), "flag fall loses when the opponent can mate")
+var lone = ChessGame(position: Position(fen: "8/8/8/4k3/8/8/4p3/4K3 w - - 0 1")!)
+lone.flag(.black)
+check(lone.result == .timeoutDraw, "flag fall is a draw when the opponent has a bare king")
+check(Position(fen: "8/8/8/4k3/8/8/8/2BNK3 w - - 0 1")!.hasMatingMaterial(.white), "B+N counts as mating material")
+
 print(failures == 0 ? "ENGINE_TESTS_PASS" : "ENGINE_TESTS_FAIL (\(failures))")
 exit(failures == 0 ? 0 : 1)

@@ -507,12 +507,15 @@ enum GameResult: Equatable {
     case threefoldRepetition
     case resignation(winner: PieceColor)
     case agreedDraw
+    case timeout(winner: PieceColor)
+    /// Flag fell, but the opponent has no mating material.
+    case timeoutDraw
 
     var isOver: Bool { self != .ongoing }
 
     var winner: PieceColor? {
         switch self {
-        case .checkmate(let w), .resignation(let w): return w
+        case .checkmate(let w), .resignation(let w), .timeout(let w): return w
         default: return nil
         }
     }
@@ -527,6 +530,8 @@ enum GameResult: Equatable {
         case .threefoldRepetition: return "3회 동형 반복 · 무승부"
         case .resignation(let w): return "\(w.opposite.koreanName) 기권 · \(w.koreanName) 승리"
         case .agreedDraw: return "합의 무승부"
+        case .timeout(let w): return "시간 초과 · \(w.koreanName) 승리"
+        case .timeoutDraw: return "시간 초과 · 기물 부족 무승부"
         }
     }
 }
@@ -548,6 +553,19 @@ extension Position {
             result += Array(repeating: type, count: missing)
         }
         return result
+    }
+
+    /// Whether `color` could still deliver checkmate (used when the opponent runs out of time).
+    func hasMatingMaterial(_ color: PieceColor) -> Bool {
+        var minors = 0
+        for piece in board.compactMap({ $0 }) where piece.color == color {
+            switch piece.type {
+            case .pawn, .rook, .queen: return true
+            case .knight, .bishop: minors += 1
+            case .king: break
+            }
+        }
+        return minors >= 2
     }
 
     func material(_ color: PieceColor) -> Int {
@@ -638,6 +656,12 @@ struct ChessGame {
     mutating func resign(_ color: PieceColor) {
         guard !result.isOver else { return }
         result = .resignation(winner: color.opposite)
+    }
+
+    /// `color` ran out of time.
+    mutating func flag(_ color: PieceColor) {
+        guard !result.isOver else { return }
+        result = position.hasMatingMaterial(color.opposite) ? .timeout(winner: color.opposite) : .timeoutDraw
     }
 
     mutating func agreeDraw() {

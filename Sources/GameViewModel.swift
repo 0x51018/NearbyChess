@@ -12,20 +12,28 @@ final class GameViewModel: ObservableObject {
     /// Set when playing against Stockfish.
     let computerLevel: ComputerLevel?
     let opponentName: String
+    let timeControl: TimeControl
     private weak var peer: PeerSession?
 
     @Published private(set) var game = ChessGame() {
         didSet {
+            if game.ply == oldValue.ply + 1 {
+                // Clock first: the mover's time is charged at the instant the move is committed.
+                advanceClock(mover: game.positions[game.ply - 1].sideToMove)
+                if let san = game.sanMoves.last {
+                    MainActor.assumeIsolated { Feedback.shared.moved(san: san) }
+                }
+            }
             if game.result.isOver && !oldValue.result.isOver {
+                stopClock()
                 showGameOver = true
                 onFinished?()
             }
             if game.ply != oldValue.ply { viewPly = nil }
-            if game.ply == oldValue.ply + 1, let san = game.sanMoves.last {
-                MainActor.assumeIsolated { Feedback.shared.moved(san: san) }
-            }
         }
     }
+    @Published private(set) var clock: ChessClock
+    private var flagTimer: Timer?
     @Published private(set) var myColor: PieceColor
     @Published var selected: Int?
     @Published var promotion: PromotionRequest?
@@ -47,33 +55,97 @@ final class GameViewModel: ObservableObject {
     var onFinished: (() -> Void)?
 
     /// Local two-player game on one device.
-    init() {
+    init(timeControl: TimeControl = .unlimited) {
         isOnline = false
         computerLevel = nil
         opponentName = ""
         myColor = .white
+        self.timeControl = timeControl
+        clock = ChessClock(timeControl)
     }
 
     /// Game against Stockfish.
-    init(computer level: ComputerLevel, humanColor: PieceColor) {
+    init(computer level: ComputerLevel, humanColor: PieceColor, timeControl: TimeControl = .unlimited) {
         isOnline = false
         computerLevel = level
         opponentName = level.opponentName
         myColor = humanColor
+        self.timeControl = timeControl
+        clock = ChessClock(timeControl)
         if humanColor == .black {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.requestComputerMove() }
         }
     }
 
     /// Game against a nearby device.
-    init(myColor: PieceColor, opponentName: String, peer: PeerSession) {
+    init(myColor: PieceColor, opponentName: String, peer: PeerSession, timeControl: TimeControl = .unlimited) {
         isOnline = true
         computerLevel = nil
         self.myColor = myColor
+        self.timeControl = timeControl
+        clock = ChessClock(timeControl)
         self.opponentName = opponentName
         self.peer = peer
         peer.onMessage = { [weak self] in self?.handle($0) }
         peer.onDisconnect = { [weak self] in self?.opponentLeft = true }
+    }
+
+    deinit { flagTimer?.invalidate() }
+
+    // MARK: Clock
+
+    var isTimed: Bool { timeControl.isTimed }
+
+    /// Charges the side that just moved, adds the increment, and starts the opponent's clock.
+    /// White's first move is untimed: clocks start once White has moved.
+    private func advanceClock(mover: PieceColor) {
+        guard isTimed else { return }
+        let next: PieceColor? = game.result.isOver ? nil : mover.opposite
+        clock.switchTurn(mover: mover, increment: TimeInterval(timeControl.increment), next: next)
+        scheduleFlagCheck()
+    }
+
+    private func stopClock() {
+        flagTimer?.invalidate()
+        flagTimer = nil
+        guard isTimed else { return }
+        clock.stop()
+    }
+
+    /// One timer per turn, set for the exact moment the running side's time would reach zero.
+    private func scheduleFlagCheck() {
+        flagTimer?.invalidate()
+        flagTimer = nil
+        guard let side = clock.running else { return }
+        let left = clock.remaining(side)
+        flagTimer = Timer.scheduledTimer(withTimeInterval: left + 0.01, repeats: false) { [weak self] _ in
+            self?.checkFlag()
+        }
+    }
+
+    private func checkFlag() {
+        guard let side = clock.running, !game.result.isOver else { return }
+        guard clock.remaining(side) <= 0 else {
+            scheduleFlagCheck()
+            return
+        }
+        if isOnline && side != myColor && !opponentLeft {
+            // The opponent's device decides its own flag; only fall back if it stays silent.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.clock.running == side, !self.game.result.isOver else { return }
+                self.applyFlag(side)
+            }
+            return
+        }
+        applyFlag(side)
+        if isOnline && side == myColor { peer?.send(NetMessage(kind: .flag)) }
+    }
+
+    private func applyFlag(_ side: PieceColor) {
+        searchToken += 1
+        computerThinking = false
+        clock.set(side, 0)
+        game.flag(side)
     }
 
     // MARK: Derived state
@@ -197,7 +269,10 @@ final class GameViewModel: ObservableObject {
         selected = nil
         drawOfferPending = false
         incomingDrawOffer = false
-        if isOnline { peer?.send(NetMessage(kind: .move, move: move, ply: ply)) }
+        if isOnline {
+            let left = isTimed ? clock.remaining(game.positions[ply].sideToMove) : nil
+            peer?.send(NetMessage(kind: .move, move: move, ply: ply, clock: left))
+        }
         if isComputer { requestComputerMove() }
     }
 
@@ -209,7 +284,9 @@ final class GameViewModel: ObservableObject {
         let token = searchToken
         computerThinking = true
         let started = Date()
-        Stockfish.shared.bestMove(fen: game.position.fen, level: level) { [weak self] move in
+        // In timed games never spend more than ~1/30 of the remaining time on a move.
+        let cap = isTimed ? max(50, Int(clock.remaining(myColor.opposite) * 1000 / 30)) : nil
+        Stockfish.shared.bestMove(fen: game.position.fen, level: level, maxMovetime: cap) { [weak self] move in
             guard let self, token == self.searchToken else { return }
             // Never answer instantly: a short pause reads as "thinking" and lets the player's move land.
             let wait = max(0, 0.45 - Date().timeIntervalSince(started))
@@ -225,7 +302,8 @@ final class GameViewModel: ObservableObject {
         }
     }
 
-    var canTakeBack: Bool { isComputer && game.ply > 0 && (game.ply > 1 || myColor == .white) }
+    /// Takebacks only in untimed computer games (as on chess.com, timed games don't allow them).
+    var canTakeBack: Bool { isComputer && !isTimed && game.ply > 0 && (game.ply > 1 || myColor == .white) }
 
     /// Undoes the computer's reply and the player's last move, so it is the player's turn again.
     func takeBack() {
@@ -295,6 +373,9 @@ final class GameViewModel: ObservableObject {
     private func resetGame(swapColors: Bool) {
         searchToken += 1
         computerThinking = false
+        flagTimer?.invalidate()
+        flagTimer = nil
+        clock = ChessClock(timeControl)
         recordID = UUID()
         startedAt = Date()
         game = ChessGame()
@@ -336,7 +417,8 @@ final class GameViewModel: ObservableObject {
                           myName: myName, opponentName: playsOneSide ? opponentName : nil,
                           myColor: playsOneSide ? myColor : nil,
                           moves: game.moves.map(\.uci), san: game.sanMoves,
-                          outcome: outcome, resultText: resultText, whiteChances: nil)
+                          outcome: outcome, resultText: resultText, whiteChances: nil,
+                          timeControl: timeControl.isTimed ? timeControl.label : nil)
     }
 
     // MARK: Network
@@ -349,9 +431,12 @@ final class GameViewModel: ObservableObject {
                 notice = "상대의 수를 적용하지 못했습니다. 게임을 다시 시작해 주세요."
                 return
             }
+            if isTimed, let left = message.clock { clock.set(myColor.opposite, left) }
             selected = nil
             drawOfferPending = false
             incomingDrawOffer = false
+        case .flag:
+            applyFlag(myColor.opposite)
         case .resign:
             game.resign(myColor.opposite)
         case .drawOffer:
