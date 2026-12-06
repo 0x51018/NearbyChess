@@ -68,7 +68,8 @@ lichess standard 녹음 효과음(Move·Capture·GenericNotify, AGPLv3+), cburne
 - 대국 화면과 복기 화면: ← → 한 수 이동, ↑ ↓(또는 Home/End) 처음·마지막 수, Esc 나가기.
 - SwiftUI `.keyboardShortcut` 또는 `onKeyPress`(iOS 17)로 구현한다.
 
-### 2인 대국 ‘마주 보기’ 모드
+### 2인 대국 ‘마주 보기’ 모드 — 빌드 12에서 완료
+- 2인 대국 설정에 체스판 방향(고정·마주 보기·차례마다 회전)과 ‘체스 타이머 직접 누르기’를 넣었다.
 - iPad를 테이블에 놓고 마주 앉아 둘 때 흑 쪽 플레이어 바와 흑 기물을 180도 돌린다.
 - 2인 대국 시작 시 또는 대국 화면 메뉴에서 켜고 끈다.
 

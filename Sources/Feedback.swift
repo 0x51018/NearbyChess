@@ -88,6 +88,13 @@ final class Feedback {
         }
     }
 
+    /// Physical-clock style press.
+    func clockPressed() {
+        guard hapticsOn else { return }
+        mediumImpact.impactOccurred(intensity: 0.8)
+        mediumImpact.prepare()
+    }
+
     func gameStarted() {
         play(.notify)
     }

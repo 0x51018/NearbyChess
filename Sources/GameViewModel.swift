@@ -15,6 +15,9 @@ final class GameViewModel: ObservableObject {
     /// Nearby opponent's persistent device ID (nil for older builds and non-nearby games).
     let opponentDeviceID: String?
     let timeControl: TimeControl
+    /// Same-device games: board orientation and whether players press the clock themselves.
+    let orientation: LocalOrientation
+    let manualClock: Bool
     private weak var peer: PeerSession?
 
     @Published private(set) var game = ChessGame() {
@@ -36,6 +39,10 @@ final class GameViewModel: ObservableObject {
     }
     @Published private(set) var clock: ChessClock
     private var flagTimer: Timer?
+    /// Manual clock: the side that has moved and must now press its clock.
+    @Published private(set) var awaitingPress: PieceColor?
+    /// Colour at the bottom in "rotate" orientation; follows the turn after the move animation.
+    @Published private(set) var rotatedBottom: PieceColor = .white
     @Published private(set) var myColor: PieceColor
     @Published var selected: Int?
     @Published var promotion: PromotionRequest?
@@ -57,13 +64,15 @@ final class GameViewModel: ObservableObject {
     var onFinished: (() -> Void)?
 
     /// Local two-player game on one device.
-    init(timeControl: TimeControl = .unlimited) {
+    init(timeControl: TimeControl = .unlimited, orientation: LocalOrientation = .fixed, manualClock: Bool = false) {
         isOnline = false
         computerLevel = nil
         opponentName = ""
         opponentDeviceID = nil
         myColor = .white
         self.timeControl = timeControl
+        self.orientation = orientation
+        self.manualClock = manualClock && timeControl.isTimed
         clock = ChessClock(timeControl)
     }
 
@@ -75,6 +84,8 @@ final class GameViewModel: ObservableObject {
         opponentDeviceID = nil
         myColor = humanColor
         self.timeControl = timeControl
+        orientation = .fixed
+        manualClock = false
         clock = ChessClock(timeControl)
         if humanColor == .black {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.requestComputerMove() }
@@ -89,6 +100,8 @@ final class GameViewModel: ObservableObject {
         self.opponentDeviceID = opponentDeviceID
         self.myColor = myColor
         self.timeControl = timeControl
+        orientation = .fixed
+        manualClock = false
         clock = ChessClock(timeControl)
         self.opponentName = opponentName
         self.peer = peer
@@ -106,13 +119,38 @@ final class GameViewModel: ObservableObject {
     /// Charges the side that just moved, adds the increment, and starts the opponent's clock.
     /// White's first move is untimed: clocks start once White has moved.
     private func advanceClock(mover: PieceColor) {
+        if orientation == .rotate && !manualClock { rotateAfterMove(to: mover.opposite) }
         guard isTimed else { return }
+        if manualClock && !game.result.isOver {
+            // Like a physical clock: the mover's time keeps running until they press.
+            awaitingPress = mover
+            return
+        }
         let next: PieceColor? = game.result.isOver ? nil : mover.opposite
         clock.switchTurn(mover: mover, increment: TimeInterval(timeControl.increment), next: next)
         scheduleFlagCheck()
     }
 
+    /// Manual clock: `color` hits their clock after moving.
+    func pressClock(_ color: PieceColor) {
+        guard awaitingPress == color, !game.result.isOver else { return }
+        awaitingPress = nil
+        clock.switchTurn(mover: color, increment: TimeInterval(timeControl.increment), next: color.opposite)
+        scheduleFlagCheck()
+        MainActor.assumeIsolated { Feedback.shared.clockPressed() }
+        if orientation == .rotate { rotatedBottom = color.opposite }
+    }
+
+    private func rotateAfterMove(to color: PieceColor) {
+        // Wait for the piece to land so the move animation and the board turn don't mix.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.game.position.sideToMove == color else { return }
+            self.rotatedBottom = color
+        }
+    }
+
     private func stopClock() {
+        awaitingPress = nil
         flagTimer?.invalidate()
         flagTimer = nil
         guard isTimed else { return }
@@ -160,10 +198,15 @@ final class GameViewModel: ObservableObject {
     var isComputer: Bool { computerLevel != nil }
     /// True when this device controls only one colour (nearby or computer games).
     var playsOneSide: Bool { isOnline || isComputer }
-    var flipped: Bool { playsOneSide && myColor == .black }
+    var flipped: Bool {
+        if playsOneSide { return myColor == .black }
+        return orientation == .rotate && rotatedBottom == .black
+    }
+    /// Face-to-face: black pieces and Black's player bar are turned towards the far side.
+    var faceToFace: Bool { !playsOneSide && orientation == .faceToFace }
     var isMyTurn: Bool { !playsOneSide || game.position.sideToMove == myColor }
     var isLive: Bool { viewPly == nil }
-    var canMove: Bool { !game.result.isOver && isMyTurn && !opponentLeft && isLive }
+    var canMove: Bool { !game.result.isOver && isMyTurn && !opponentLeft && isLive && awaitingPress == nil }
 
     var shownPly: Int { viewPly ?? game.ply }
     var shownPosition: Position { game.positions[shownPly] }
@@ -383,6 +426,8 @@ final class GameViewModel: ObservableObject {
         flagTimer?.invalidate()
         flagTimer = nil
         clock = ChessClock(timeControl)
+        awaitingPress = nil
+        rotatedBottom = .white
         recordID = UUID()
         startedAt = Date()
         game = ChessGame()

@@ -56,8 +56,9 @@ final class AppModel: ObservableObject {
         screen = .localSetup
     }
 
-    func startLocalGame(timeControl: TimeControl = .unlimited) {
-        begin(GameViewModel(timeControl: timeControl))
+    func startLocalGame(timeControl: TimeControl = .unlimited, orientation: LocalOrientation = .fixed,
+                        manualClock: Bool = false) {
+        begin(GameViewModel(timeControl: timeControl, orientation: orientation, manualClock: manualClock))
     }
 
     func openSettings() {
@@ -125,7 +126,10 @@ final class AppModel: ObservableObject {
 
         DispatchQueue.main.async {
             switch role {
-            case "local": self.startLocalGame(timeControl: value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited)
+            case "local":
+                self.startLocalGame(timeControl: value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited,
+                                    orientation: value(after: "-orientation").flatMap(LocalOrientation.init(rawValue:)) ?? .fixed,
+                                    manualClock: args.contains("-manualclock"))
             case "host":
                 self.openLobby()
                 self.peer?.host(as: .white)
@@ -169,6 +173,11 @@ final class AppModel: ObservableObject {
     private func automationTick(role: String) {
         if role == "join", screen == .lobby, let peer, peer.status == .browsing, let first = peer.foundPeers.first {
             peer.join(first)
+        }
+        // Manual clock: press for scripted moves, but leave the last one unpressed so it can be seen.
+        if let game, let side = game.awaitingPress, !autoMoves.isEmpty {
+            game.pressClock(side)
+            return
         }
         if let game, game.canMove, let next = autoMoves.first {
             autoMoves.removeFirst()

@@ -533,20 +533,50 @@ struct ComputerSetupView: View {
 struct LocalSetupView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("localTime") private var timeID = TimeControl.unlimited.id
+    @AppStorage("localOrientation") private var orientation: LocalOrientation = .fixed
+    @AppStorage("localManualClock") private var manualClock = false
+
+    private var timeControl: TimeControl { TimeControl(id: timeID) ?? .unlimited }
 
     var body: some View {
         VStack(spacing: 0) {
             TopBar(title: "한 기기에서 2인 대국") { model.backToMenu() }
             ScrollView {
                 VStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("시간").font(.headline).foregroundStyle(Theme.text)
-                        TimeControlPicker(selection: TimeControl.binding($timeID, default: .unlimited))
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("체스판 방향").font(.headline).foregroundStyle(Theme.text)
+                        Picker("체스판 방향", selection: $orientation) {
+                            ForEach(LocalOrientation.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Text(orientation.detail).font(.caption).foregroundStyle(Theme.mutedText)
                     }
                     .card()
-                    Button("대국 시작") { model.startLocalGame(timeControl: TimeControl(id: timeID) ?? .unlimited) }
-                        .buttonStyle(ChunkyButtonStyle())
-                    Text("백이 첫 수를 둔 뒤부터 시계가 흐릅니다. 수를 두면 상대 시계로 넘어갑니다.")
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("시간").font(.headline).foregroundStyle(Theme.text)
+                        TimeControlField(selection: TimeControl.binding($timeID, default: .unlimited))
+                        Divider().overlay(Theme.raised)
+                        Toggle(isOn: $manualClock) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("체스 타이머 직접 누르기").foregroundStyle(Theme.text)
+                                Text(timeControl.isTimed
+                                     ? "실물 체스 시계처럼, 수를 둔 뒤 자기 쪽 시계를 눌러야 상대 시계가 흐릅니다."
+                                     : "시간 제한을 고르면 켤 수 있습니다.")
+                                    .font(.caption).foregroundStyle(Theme.mutedText)
+                            }
+                        }
+                        .tint(Theme.green)
+                        .disabled(!timeControl.isTimed)
+                    }
+                    .card()
+
+                    Button("대국 시작") {
+                        model.startLocalGame(timeControl: timeControl, orientation: orientation,
+                                             manualClock: manualClock && timeControl.isTimed)
+                    }
+                    .buttonStyle(ChunkyButtonStyle())
+                    Text("백이 첫 수를 둔 뒤부터 시계가 흐릅니다.")
                         .font(.footnote)
                         .foregroundStyle(Theme.mutedText)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -58,6 +58,8 @@ struct BoardView: View {
     var checkSquare: Int?
     let size: CGFloat
     var interaction: BoardInteraction?
+    /// Face-to-face play: black pieces are drawn upside down for the player across the table.
+    var rotateBlackPieces = false
 
     @AppStorage(MoveSpeed.storageKey) private var moveSpeed: MoveSpeed = .normal
     @State private var dragFrom: Int?
@@ -109,6 +111,7 @@ struct BoardView: View {
             ForEach(placedPieces) { item in
                 let dragging = item.square == dragFrom
                 PieceView(piece: item.piece, size: cell * 0.76)
+                    .rotationEffect(.degrees(rotateBlackPieces && item.piece.color == .black ? 180 : 0))
                     .scaleEffect(dragging ? 1.15 : 1)
                     .shadow(color: .black.opacity(dragging ? 0.35 : 0), radius: 6, y: 4)
                     .position(dragging ? dragPoint : center(of: item.square))

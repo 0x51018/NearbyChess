@@ -139,17 +139,37 @@ struct GameView: View {
     private func playerBar(_ color: PieceColor) -> some View {
         let position = vm.shownPosition
         let live = vm.isLive && !vm.game.result.isOver
+        let mustPress = vm.awaitingPress == color
         return PlayerBar(name: vm.name(of: color), color: color, position: position,
                          isTurn: live && position.sideToMove == color,
                          inCheck: vm.checkSquare != nil && position.sideToMove == color,
                          thinking: vm.computerThinking && color != vm.myColor,
                          clock: vm.isTimed ? vm.clock : nil)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.green.opacity(mustPress ? 0.28 : 0)))
+            .overlay(alignment: .center) {
+                if mustPress {
+                    Text("시계를 눌러 넘기기")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Theme.green))
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.green, lineWidth: mustPress ? 2.5 : 0))
+            .contentShape(Rectangle())
+            .onTapGesture { vm.pressClock(color) }
+            .animation(.easeOut(duration: 0.15), value: mustPress)
+            // Face-to-face: Black reads their own bar from the far side of the table.
+            .rotationEffect(.degrees(vm.faceToFace && color == .black ? 180 : 0))
     }
 
     private func boardArea(_ size: CGFloat) -> some View {
         BoardView(position: vm.shownPosition, pieceIDs: vm.shownPieceIDs, flipped: vm.flipped,
                   lastMove: vm.shownLastMove, selected: vm.selected, targets: vm.targets,
-                  checkSquare: vm.checkSquare, size: size, interaction: vm.interaction)
+                  checkSquare: vm.checkSquare, size: size, interaction: vm.interaction,
+                  rotateBlackPieces: vm.faceToFace)
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
                     if vm.opponentLeft {

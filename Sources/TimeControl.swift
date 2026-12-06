@@ -72,6 +72,28 @@ struct TimeControl: Codable, Hashable, Identifiable {
     var longLabel: String { isTimed ? "\(category.label) · \(label)" : "무제한" }
 }
 
+/// How the board faces the players in a same-device game.
+enum LocalOrientation: String, CaseIterable, Identifiable {
+    case fixed, faceToFace, rotate
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .fixed: return "고정"
+        case .faceToFace: return "마주 보기"
+        case .rotate: return "차례마다 회전"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .fixed: return "백이 항상 아래쪽에 있습니다."
+        case .faceToFace: return "기기를 눕혀 마주 앉을 때: 흑 기물과 흑 쪽 정보가 맞은편을 향합니다."
+        case .rotate: return "둘 차례인 사람이 항상 아래쪽에 오도록 판을 돌립니다."
+        }
+    }
+}
+
 /// Remaining time per side. Only the running side's time changes, and it is computed from `since`,
 /// so the clock is exact no matter how often (or rarely) the screen refreshes.
 struct ChessClock: Equatable {
