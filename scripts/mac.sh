@@ -5,11 +5,17 @@
 #   scripts/mac.sh fetch <remote> <local>   copy one file back from the Mac
 set -euo pipefail
 
-SSH=/mnt/c/Windows/System32/OpenSSH/ssh.exe
-HOST_OPTS=(-o BatchMode=yes -o ConnectTimeout=8 -o HostKeyAlias=your-mac.your-tailnet.ts.net)
-TARGET=younhj@100.x.y.z
-REMOTE_DIR='~/Projects/NearbyChess'
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Machine-specific settings (not committed): MAC_TARGET=user@host, MAC_HOST_ALIAS=known_hosts name.
+# See scripts/mac.env.example.
+if [[ -f "$ROOT/scripts/mac.env" ]]; then source "$ROOT/scripts/mac.env"; fi
+: "${MAC_TARGET:?Set MAC_TARGET in scripts/mac.env}"
+
+SSH=/mnt/c/Windows/System32/OpenSSH/ssh.exe
+HOST_OPTS=(-o BatchMode=yes -o ConnectTimeout=8)
+[[ -n "${MAC_HOST_ALIAS:-}" ]] && HOST_OPTS+=(-o "HostKeyAlias=$MAC_HOST_ALIAS")
+TARGET="$MAC_TARGET"
+REMOTE_DIR='~/Projects/NearbyChess'
 
 case "${1:-}" in
   sync)

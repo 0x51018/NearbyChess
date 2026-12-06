@@ -6,3 +6,4 @@ issuer-id.txt
 .DS_Store
 __pycache__/
 third_party/
+scripts/mac.env
