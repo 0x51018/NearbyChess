@@ -2,7 +2,7 @@ import Foundation
 
 /// App-level navigation, the nickname, saved games and the shared nearby session.
 final class AppModel: ObservableObject {
-    enum Screen { case menu, lobby, computerSetup, game, history }
+    enum Screen { case menu, lobby, computerSetup, game, history, settings }
 
     @Published var screen: Screen = .menu
     @Published private(set) var peer: PeerSession?
@@ -51,6 +51,10 @@ final class AppModel: ObservableObject {
 
     func startLocalGame() {
         begin(GameViewModel())
+    }
+
+    func openSettings() {
+        screen = .settings
     }
 
     func openComputerSetup() {
@@ -122,6 +126,7 @@ final class AppModel: ObservableObject {
                 self.peer?.startBrowsing()
             case "history": self.openHistory()
             case "setup": self.openComputerSetup()
+            case "settings": self.openSettings()
             case "computer":
                 let level = ComputerLevel.level(Int(value(after: "-level") ?? "3") ?? 3)
                 self.startComputerGame(level: level, color: value(after: "-color") == "black" ? .black : .white)

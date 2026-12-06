@@ -26,6 +26,8 @@ struct RootView: View {
                 if let peer = model.peer { LobbyView(peer: peer) }
             case .computerSetup:
                 ComputerSetupView()
+            case .settings:
+                SettingsView()
             case .game:
                 if let game = model.game { GameView(vm: game) }
             case .history:
@@ -49,9 +51,6 @@ struct RootView: View {
 struct MenuView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var store: GameStore
-    @State private var editingName = false
-    @AppStorage(Feedback.soundKey) private var soundOn = true
-    @AppStorage(Feedback.hapticsKey) private var hapticsOn = true
 
     var body: some View {
         ScrollView {
@@ -66,24 +65,16 @@ struct MenuView: View {
                         Text("인터넷 없이 근처 기기와 대국").font(.subheadline).foregroundStyle(Theme.secondaryText)
                     }
                     Spacer()
+                    Button { model.openSettings() } label: {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("설정")
                 }
                 .padding(.top, 24)
-
-                Button {
-                    editingName = true
-                } label: {
-                    HStack(spacing: 12) {
-                        Avatar(name: model.displayName, color: .white, size: 46)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(model.displayName).font(.headline).foregroundStyle(Theme.text)
-                            Text("내 닉네임 · 탭하여 변경").font(.caption).foregroundStyle(Theme.mutedText)
-                        }
-                        Spacer()
-                        Image(systemName: "pencil").foregroundStyle(Theme.secondaryText)
-                    }
-                    .card()
-                }
-                .buttonStyle(.plain)
 
                 VStack(spacing: 12) {
                     Button { model.openLobby() } label: {
@@ -111,18 +102,6 @@ struct MenuView: View {
                     .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 74))
                 }
 
-                VStack(spacing: 4) {
-                    Toggle(isOn: $soundOn) {
-                        Label("효과음", systemImage: "speaker.wave.2.fill").foregroundStyle(Theme.text)
-                    }
-                    Divider().overlay(Theme.raised)
-                    Toggle(isOn: $hapticsOn) {
-                        Label("진동", systemImage: "iphone.radiowaves.left.and.right").foregroundStyle(Theme.text)
-                    }
-                }
-                .tint(Theme.green)
-                .card()
-
                 Text("두 기기 모두 Wi-Fi를 켜 두세요. 공유기 연결이나 인터넷은 필요 없습니다. 개인용 핫스팟을 켠 기기는 연결할 수 없습니다.")
                     .font(.footnote)
                     .foregroundStyle(Theme.mutedText)
@@ -133,9 +112,85 @@ struct MenuView: View {
             .frame(maxWidth: 480)
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+// MARK: - Settings
+
+struct SettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var editingName = false
+    @AppStorage(Feedback.soundKey) private var soundOn = true
+    @AppStorage(Feedback.hapticsKey) private var hapticsOn = true
+
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (빌드 \(build))"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(title: "설정") { model.backToMenu() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("프로필")
+                    Button { editingName = true } label: {
+                        HStack(spacing: 12) {
+                            Avatar(name: model.displayName, color: .white, size: 46)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(model.displayName).font(.headline).foregroundStyle(Theme.text)
+                                Text("근처 대국 상대와 대국 기록에 표시되는 이름").font(.caption).foregroundStyle(Theme.mutedText)
+                            }
+                            Spacer()
+                            Text("변경").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.green)
+                        }
+                        .card()
+                    }
+                    .buttonStyle(.plain)
+
+                    sectionTitle("소리와 진동").padding(.top, 12)
+                    VStack(spacing: 4) {
+                        Toggle(isOn: $soundOn) {
+                            Label("효과음", systemImage: "speaker.wave.2.fill").foregroundStyle(Theme.text)
+                        }
+                        Divider().overlay(Theme.raised)
+                        Toggle(isOn: $hapticsOn) {
+                            Label("진동", systemImage: "iphone.radiowaves.left.and.right").foregroundStyle(Theme.text)
+                        }
+                    }
+                    .tint(Theme.green)
+                    .card()
+                    Text("효과음은 기기의 무음 스위치를 따릅니다.")
+                        .font(.caption).foregroundStyle(Theme.mutedText).padding(.horizontal, 4)
+
+                    sectionTitle("정보").padding(.top, 12)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("버전").foregroundStyle(Theme.text)
+                            Spacer()
+                            Text(versionText).foregroundStyle(Theme.secondaryText)
+                        }
+                        Divider().overlay(Theme.raised)
+                        Text("분석과 AI 대국에는 Stockfish 17.1(GPLv3)을 사용합니다. stockfishchess.org")
+                            .font(.caption).foregroundStyle(Theme.mutedText)
+                    }
+                    .font(.subheadline)
+                    .card()
+                }
+                .padding(16)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+            }
+        }
         .sheet(isPresented: $editingName) {
             NicknameSheet(initial: model.nickname) { model.nickname = $0 }
         }
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(Theme.mutedText).padding(.horizontal, 4)
     }
 }
 
