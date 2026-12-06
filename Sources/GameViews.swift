@@ -23,7 +23,9 @@ struct GameView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if vm.manualClock {
+            // The side clock is designed for an iPad lying flat in landscape; elsewhere the player bars act as the clock.
+            if vm.manualClock && (geo.size.width > geo.size.height * 1.15
+                                   || ProcessInfo.processInfo.arguments.contains("-sideclock")) {
                 clockColumnLayout(geo.size)
             } else if geo.size.width > geo.size.height * 1.15 {
                 landscape(geo.size)
@@ -140,8 +142,7 @@ struct GameView: View {
 
     /// Face-to-face with a manual clock: no move list; the board on the left, the clock filling the right.
     private func clockColumnLayout(_ size: CGSize) -> some View {
-        let landscape = size.width > size.height
-        let column = landscape ? min(380, max(200, size.width * 0.3)) : max(120, size.width * 0.22)
+        let column = min(380, max(200, size.width * 0.3))
         let vertical = GameLayout.topBar + 2 * GameLayout.playerBar + GameLayout.toolbar + 16
         let board = max(0, min(size.width - column - 28, size.height - vertical))
         return VStack(spacing: 0) {
@@ -149,9 +150,9 @@ struct GameView: View {
             HStack(spacing: 12) {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    playerBar(vm.bottomColor.opposite)
+                    playerBar(vm.bottomColor.opposite, sideClock: true)
                     boardArea(board)
-                    playerBar(vm.bottomColor)
+                    playerBar(vm.bottomColor, sideClock: true)
                     Spacer(minLength: 0)
                 }
                 .frame(width: board)
@@ -167,17 +168,33 @@ struct GameView: View {
         }
     }
 
-    private func playerBar(_ color: PieceColor) -> some View {
+    /// `sideClock`: the big side clock shows the time, so the bar doesn't repeat it.
+    /// Otherwise, with a manual clock, the bar itself is the clock button and is highlighted when due.
+    private func playerBar(_ color: PieceColor, sideClock: Bool = false) -> some View {
         let position = vm.shownPosition
         let live = vm.isLive && !vm.game.result.isOver
-        // With the big clock on screen, the player bars don't repeat the time; tapping a bar still presses.
+        let mustPress = vm.awaitingPress == color && !sideClock
         return PlayerBar(name: vm.name(of: color), color: color, position: position,
                          isTurn: live && position.sideToMove == color && vm.awaitingPress == nil,
                          inCheck: vm.checkSquare != nil && position.sideToMove == color,
                          thinking: vm.computerThinking && color != vm.myColor,
-                         clock: vm.isTimed && !vm.manualClock ? vm.clock : nil)
+                         clock: vm.isTimed && !sideClock ? vm.clock : nil)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.green.opacity(mustPress ? 0.28 : 0)))
+            .overlay {
+                if mustPress {
+                    Text("시계를 눌러 넘기기")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Theme.green))
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.green, lineWidth: mustPress ? 2.5 : 0))
             .contentShape(Rectangle())
             .onTapGesture { vm.pressClock(color) }
+            .animation(.easeOut(duration: 0.15), value: mustPress)
             // Face-to-face: Black reads their own bar from the far side of the table.
             .rotationEffect(.degrees(vm.faceToFace && color == .black ? 180 : 0))
     }

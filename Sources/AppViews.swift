@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct NearbyChessApp: App {
@@ -41,7 +42,14 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { model.saveCurrentGame() } else { Feedback.shared.startEngine() }
         }
-        .onAppear { Feedback.shared.prepare() }
+        .onAppear {
+            Feedback.shared.prepare()
+            // Simulator checks: force landscape (there is no remote way to rotate the simulator).
+            if ProcessInfo.processInfo.arguments.contains("-landscape"),
+               let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+            }
+        }
         .fullScreenCover(item: $model.reviewing) { record in
             ReviewView(record: record, store: model.store) { model.reviewing = nil }
         }
@@ -556,13 +564,14 @@ struct LocalSetupView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("시간").font(.headline).foregroundStyle(Theme.text)
                         TimeControlField(selection: TimeControl.binding($timeID, default: .unlimited))
-                        if orientation == .faceToFace {
+                        // Meant for an iPad lying flat between the players; not offered on iPhone.
+                        if orientation == .faceToFace && UIDevice.current.userInterfaceIdiom == .pad {
                             Divider().overlay(Theme.raised)
                             Toggle(isOn: $manualClock) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("체스 타이머 직접 누르기").foregroundStyle(Theme.text)
                                     Text(timeControl.isTimed
-                                         ? "판 옆에 큰 시계를 두고, 수를 둔 뒤 자기 쪽 시계를 눌러야 상대 시계가 흐릅니다. 기보는 숨겨집니다."
+                                         ? "iPad 가로 화면에서 판 옆에 큰 시계를 둡니다. 수를 둔 뒤 자기 쪽 시계를 눌러야 상대 시계가 흐릅니다. 세로 화면에서는 플레이어 바가 시계가 됩니다."
                                          : "시간 제한을 고르면 켤 수 있습니다.")
                                         .font(.caption).foregroundStyle(Theme.mutedText)
                                 }
@@ -575,7 +584,8 @@ struct LocalSetupView: View {
 
                     Button("대국 시작") {
                         model.startLocalGame(timeControl: timeControl, orientation: orientation,
-                                             manualClock: manualClock && timeControl.isTimed && orientation == .faceToFace)
+                                             manualClock: manualClock && timeControl.isTimed && orientation == .faceToFace
+                                                 && UIDevice.current.userInterfaceIdiom == .pad)
                     }
                     .buttonStyle(ChunkyButtonStyle())
                     Text("백이 첫 수를 둔 뒤부터 시계가 흐릅니다.")

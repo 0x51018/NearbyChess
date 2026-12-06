@@ -248,7 +248,7 @@ extension TimeControl {
 
 /// Physical-style clock for face-to-face games with a manual clock: fills the column beside the board.
 /// Top half is Black (across the table), bottom half is White. The running side's half is raised;
-/// pressing it sinks it and raises the other. Times are turned 90° clockwise and centred in each half.
+/// pressing it sinks it and raises the other. Each half's time faces its own player (Black's is upside down).
 struct SideChessClock: View {
     let clock: ChessClock
     /// Side whose half is up (the one whose time is running or who is about to move).
@@ -279,8 +279,7 @@ struct SideChessClock: View {
                         let low = left < 20
                         let face: Color = running ? (low ? Theme.red : Color.white) : (up ? Color(hex: 0x55524E) : Theme.raised)
                         let ink: Color = running ? (low ? Color.white : Theme.surface) : (low ? Theme.red : Theme.secondaryText)
-                        // Rotated text: its length runs along the half's height, its height along the width.
-                        let fontSize = min(geo.size.width * 0.5, geo.size.height / 3.3)
+                        let fontSize = min(geo.size.width / 3.4, geo.size.height * 0.42)
                         ZStack {
                             RoundedRectangle(cornerRadius: 18).fill(face)
                             RoundedRectangle(cornerRadius: 18)
@@ -299,11 +298,8 @@ struct SideChessClock: View {
                                     .fixedSize()
                             }
                             .foregroundStyle(ink)
-                            // Lay the text out in a box with swapped sides, rotate it, then fit it back into
-                            // the half; rotationEffect alone would keep the unrotated width in the layout.
-                            .frame(width: geo.size.height, height: geo.size.width)
-                            .rotationEffect(.degrees(90))
                             .frame(width: geo.size.width, height: geo.size.height)
+                            .rotationEffect(.degrees(color == .black ? 180 : 0))
                         }
                     }
                     .offset(y: up ? 0 : 6)
