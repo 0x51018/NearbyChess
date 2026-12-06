@@ -1,0 +1,253 @@
+import SwiftUI
+import UIKit
+
+private enum GameLayout {
+    static let topBar: CGFloat = 44
+    static let strip: CGFloat = 36
+    static let playerBar: CGFloat = 54
+    static let toolbar: CGFloat = 62
+    static let sidePanel: CGFloat = 340
+}
+
+struct GameView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var vm: GameViewModel
+    @State private var confirmResign = false
+    @State private var confirmExit = false
+    @State private var showLog = false
+
+    private var title: String { vm.isOnline ? "vs \(vm.opponentName)" : "2인 대국" }
+
+    var body: some View {
+        GeometryReader { geo in
+            if geo.size.width > geo.size.height * 1.15 {
+                landscape(geo.size)
+            } else {
+                portrait(geo.size)
+            }
+        }
+        .overlay { promotionPicker }
+        .alert("기권할까요?", isPresented: $confirmResign) {
+            Button("기권", role: .destructive) { vm.resign() }
+            Button("취소", role: .cancel) {}
+        }
+        .alert("대국을 나갈까요?", isPresented: $confirmExit) {
+            Button("나가기", role: .destructive) { model.backToMenu() }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("진행 중인 대국은 ‘중단’으로 기록됩니다.")
+        }
+        .alert("무승부 제안", isPresented: $vm.incomingDrawOffer) {
+            Button("수락") { vm.respondToDraw(accept: true) }
+            Button("거절", role: .cancel) { vm.respondToDraw(accept: false) }
+        } message: {
+            Text("\(vm.opponentName)님이 무승부를 제안했습니다.")
+        }
+        .alert("재대국 요청", isPresented: $vm.incomingRematch) {
+            Button("수락") { vm.acceptRematch() }
+            Button("거절", role: .cancel) { vm.declineRematch() }
+        } message: {
+            Text("\(vm.opponentName)님이 색을 바꿔 한 판 더 두자고 합니다.")
+        }
+        .sheet(isPresented: $showLog) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("연결 기록").font(.title3.bold())
+                if let peer = model.peer { ConnectionLogView(peer: peer) }
+                Spacer()
+            }
+            .padding(24)
+            .presentationDetents([.medium])
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: vm.game.ply) { _, _ in
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        .onChange(of: vm.notice) { _, notice in
+            guard notice != nil else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { vm.notice = nil }
+        }
+    }
+
+    // MARK: Layouts
+
+    private func portrait(_ size: CGSize) -> some View {
+        let fixed = GameLayout.topBar + GameLayout.strip + 2 * GameLayout.playerBar + GameLayout.toolbar
+        let board = max(0, min(size.width, size.height - fixed))
+        return VStack(spacing: 0) {
+            TopBar(title: title, icon: "xmark", action: exitTapped)
+            MoveStrip(san: vm.game.sanMoves, current: vm.shownPly, onSelect: vm.show)
+            Spacer(minLength: 0)
+            playerBar(vm.bottomColor.opposite).frame(width: board)
+            boardArea(board)
+            playerBar(vm.bottomColor).frame(width: board)
+            Spacer(minLength: 0)
+            toolbar
+        }
+    }
+
+    private func landscape(_ size: CGSize) -> some View {
+        let board = max(0, min(size.height - 2 * GameLayout.playerBar - 16,
+                               size.width - GameLayout.sidePanel - 48))
+        return HStack(alignment: .center, spacing: 24) {
+            VStack(spacing: 0) {
+                playerBar(vm.bottomColor.opposite)
+                boardArea(board)
+                playerBar(vm.bottomColor)
+            }
+            .frame(width: board)
+            VStack(spacing: 0) {
+                TopBar(title: title, icon: "xmark", action: exitTapped)
+                Divider().overlay(Theme.raised)
+                MoveTable(san: vm.game.sanMoves, current: vm.shownPly, onSelect: vm.show)
+                    .frame(maxHeight: .infinity)
+                toolbar
+            }
+            .frame(width: GameLayout.sidePanel)
+            .frame(maxHeight: board + 2 * GameLayout.playerBar)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: Pieces of the screen
+
+    private func playerBar(_ color: PieceColor) -> some View {
+        let position = vm.shownPosition
+        let live = vm.isLive && !vm.game.result.isOver
+        return PlayerBar(name: vm.name(of: color), color: color, position: position,
+                         isTurn: live && position.sideToMove == color,
+                         inCheck: vm.checkSquare != nil && position.sideToMove == color)
+    }
+
+    private func boardArea(_ size: CGFloat) -> some View {
+        BoardView(position: vm.shownPosition, flipped: vm.flipped, lastMove: vm.shownLastMove,
+                  selected: vm.selected, targets: vm.targets, checkSquare: vm.checkSquare,
+                  size: size, onTap: vm.tap)
+            .overlay(alignment: .top) {
+                VStack(spacing: 6) {
+                    if vm.opponentLeft {
+                        Button { showLog = true } label: {
+                            Banner(text: "상대와 연결이 끊겼습니다 · 기록 보기", icon: "wifi.exclamationmark", tint: Theme.orange)
+                        }
+                    }
+                    if let notice = vm.notice {
+                        Banner(text: notice, icon: "info.circle")
+                    }
+                    if !vm.isLive {
+                        Button { vm.show(ply: vm.game.ply) } label: {
+                            Banner(text: "지난 수 보는 중 · 현재로", icon: "arrow.uturn.forward")
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 10)
+                .padding(.horizontal, 12)
+            }
+            .overlay {
+                if vm.showGameOver {
+                    GameOverCard(vm: vm) { model.review(vm) }
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(duration: 0.3), value: vm.showGameOver)
+    }
+
+    private var toolbar: some View {
+        let over = vm.game.result.isOver
+        return HStack(spacing: 0) {
+            if over || vm.opponentLeft {
+                if !vm.isOnline {
+                    ToolbarButton(icon: "arrow.clockwise", label: "새 게임") { vm.requestRematch() }
+                } else if !vm.opponentLeft {
+                    ToolbarButton(icon: "arrow.clockwise", label: vm.rematchPending ? "대기 중" : "재대국",
+                                  disabled: vm.rematchPending) { vm.requestRematch() }
+                }
+                ToolbarButton(icon: "chart.xyaxis.line", label: "분석") { model.review(vm) }
+            } else {
+                ToolbarButton(icon: "flag", label: "기권") { confirmResign = true }
+                ToolbarButton(icon: "equal.square", label: vm.drawOfferPending ? "제안함" : "무승부",
+                              disabled: vm.drawOfferPending) { vm.offerDraw() }
+            }
+            ToolbarButton(icon: "chevron.left", label: "이전", disabled: vm.shownPly == 0) { vm.stepBack() }
+            ToolbarButton(icon: "chevron.right", label: "다음", disabled: vm.isLive) { vm.stepForward() }
+        }
+        .frame(height: GameLayout.toolbar)
+        .background(Theme.surface.ignoresSafeArea(edges: .bottom))
+    }
+
+    @ViewBuilder
+    private var promotionPicker: some View {
+        if vm.promotion != nil {
+            ZStack {
+                Color.black.opacity(0.45).ignoresSafeArea()
+                    .onTapGesture { vm.promotion = nil }
+                VStack(spacing: 14) {
+                    Text("승진할 기물").font(.headline).foregroundStyle(Theme.text)
+                    HStack(spacing: 10) {
+                        ForEach([PieceType.queen, .rook, .bishop, .knight], id: \.self) { type in
+                            Button { vm.promote(to: type) } label: {
+                                PieceView(piece: Piece(type: type, color: vm.game.position.sideToMove), size: 50)
+                                    .frame(width: 66, height: 66)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.lightSquare))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(20)
+                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+            }
+        }
+    }
+
+    private func exitTapped() {
+        if vm.isOnline && !vm.game.result.isOver && !vm.opponentLeft && vm.game.ply > 0 {
+            confirmExit = true
+        } else {
+            model.backToMenu()
+        }
+    }
+}
+
+struct GameOverCard: View {
+    @ObservedObject var vm: GameViewModel
+    let onReview: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Spacer()
+                Button { vm.showGameOver = false } label: {
+                    Image(systemName: "xmark").font(.subheadline.weight(.bold)).foregroundStyle(Theme.mutedText)
+                        .frame(width: 32, height: 32)
+                }
+            }
+            .padding(.bottom, -20)
+            Text(vm.gameOverTitle).font(.title2.bold()).foregroundStyle(Theme.text)
+            Text(vm.game.result.description).font(.subheadline).foregroundStyle(Theme.secondaryText)
+            VStack(spacing: 6) {
+                if !vm.isOnline {
+                    Button("새 게임") { vm.requestRematch() }
+                        .buttonStyle(ChunkyButtonStyle(height: 46))
+                } else if !vm.opponentLeft {
+                    Button(vm.rematchPending ? "상대 응답 기다리는 중…" : "재대국 (색 바꾸기)") { vm.requestRematch() }
+                        .buttonStyle(ChunkyButtonStyle(height: 46))
+                        .disabled(vm.rematchPending)
+                }
+                Button {
+                    onReview()
+                } label: {
+                    Label("대국 분석", systemImage: "chart.xyaxis.line")
+                }
+                .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 46))
+            }
+            .padding(.top, 4)
+        }
+        .padding(18)
+        .frame(width: 270)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+        .shadow(color: .black.opacity(0.5), radius: 24, y: 8)
+    }
+}

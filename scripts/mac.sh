@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "${1:-}" in
   sync)
     tar -C "$ROOT" --exclude=./.git --exclude='./build-*' --exclude='*.xcarchive' -czf - . \
-      | "$SSH" "${HOST_OPTS[@]}" "$TARGET" "mkdir -p $REMOTE_DIR && tar -xzf - -C $REMOTE_DIR && echo SYNC_OK"
+      | "$SSH" "${HOST_OPTS[@]}" "$TARGET" "mkdir -p $REMOTE_DIR && rm -rf $REMOTE_DIR/Sources $REMOTE_DIR/Engine && tar -xzf - -C $REMOTE_DIR && echo SYNC_OK"
     ;;
   run)
     shift

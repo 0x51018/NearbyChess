@@ -1,21 +1,33 @@
 import Foundation
 
-/// App-level navigation and the shared nearby session.
+/// App-level navigation, the nickname, saved games and the shared nearby session.
 final class AppModel: ObservableObject {
-    enum Screen { case menu, lobby, game }
+    enum Screen { case menu, lobby, game, history }
 
     @Published var screen: Screen = .menu
     @Published private(set) var peer: PeerSession?
     @Published private(set) var game: GameViewModel?
+    /// Game opened for review (presented full screen).
+    @Published var reviewing: GameRecord?
     @Published var nickname: String {
-        didSet { UserDefaults.standard.set(nickname, forKey: "nickname") }
+        didSet { UserDefaults.standard.set(nickname, forKey: Self.nicknameKey) }
     }
 
+    let store = GameStore()
+
+    private static let nicknameKey = "nickname"
     private var autoTimer: Timer?
     private var autoMoves: [Move] = []
 
     init() {
-        nickname = UserDefaults.standard.string(forKey: "nickname") ?? "플레이어 \(Int.random(in: 10...99))"
+        if let saved = UserDefaults.standard.string(forKey: Self.nicknameKey) {
+            nickname = saved
+        } else {
+            // Save the generated default right away so it stays the same on every launch.
+            let generated = "플레이어\(Int.random(in: 100...999))"
+            nickname = generated
+            UserDefaults.standard.set(generated, forKey: Self.nicknameKey)
+        }
         startAutomationIfRequested()
     }
 
@@ -24,32 +36,61 @@ final class AppModel: ObservableObject {
         return trimmed.isEmpty ? "플레이어" : String(trimmed.prefix(20))
     }
 
+    // MARK: Navigation
+
     func openLobby() {
         peer?.stop()
         let session = PeerSession(displayName: displayName)
         session.onGameStart = { [weak self, weak session] color, opponent in
             guard let self, let session else { return }
-            self.game = GameViewModel(myColor: color, opponentName: opponent, peer: session)
-            self.screen = .game
+            self.begin(GameViewModel(myColor: color, opponentName: opponent, peer: session))
         }
         peer = session
         screen = .lobby
     }
 
     func startLocalGame() {
-        game = GameViewModel()
+        begin(GameViewModel())
+    }
+
+    private func begin(_ vm: GameViewModel) {
+        vm.onFinished = { [weak self, weak vm] in
+            guard let self, let vm else { return }
+            self.save(vm)
+        }
+        game = vm
         screen = .game
     }
 
+    func openHistory() {
+        screen = .history
+    }
+
     func backToMenu() {
+        if let game { save(game) }
         peer?.stop()
         peer = nil
         game = nil
         screen = .menu
     }
 
+    /// Saves the current game and opens it for review.
+    func review(_ vm: GameViewModel) {
+        save(vm)
+        reviewing = store.record(vm.recordID)
+    }
+
+    /// Called when the app goes to the background, so a killed app keeps the game in the history.
+    func saveCurrentGame() {
+        if let game { save(game) }
+    }
+
+    private func save(_ vm: GameViewModel) {
+        if let record = vm.makeRecord(myName: displayName) { store.upsert(record) }
+    }
+
     // MARK: Automation for simulator checks
-    // Launch arguments: -autotest local|host|join  [-automoves e2e4,g1f3]  [-nickname NAME]
+    // -autotest local|host|join|history|review  [-automoves e2e4,g1f3]  [-nickname NAME]
 
     private func startAutomationIfRequested() {
         let args = ProcessInfo.processInfo.arguments
@@ -70,9 +111,13 @@ final class AppModel: ObservableObject {
             case "join":
                 self.openLobby()
                 self.peer?.startBrowsing()
+            case "history": self.openHistory()
+            case "review":
+                self.openHistory()
+                self.reviewing = self.store.records.first
             default: return
             }
-            self.autoTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+            self.autoTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
                 self?.automationTick(role: role)
             }
         }

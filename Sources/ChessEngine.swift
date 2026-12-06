@@ -531,8 +531,37 @@ enum GameResult: Equatable {
     }
 }
 
+extension Position {
+    private static let startingCounts: [PieceType: Int] = [.pawn: 8, .knight: 2, .bishop: 2, .rook: 2, .queen: 1]
+    private static let values: [PieceType: Int] = [.pawn: 1, .knight: 3, .bishop: 3, .rook: 5, .queen: 9, .king: 0]
+
+    func count(_ type: PieceType, _ color: PieceColor) -> Int {
+        let target = Piece(type: type, color: color)
+        return board.reduce(0) { $0 + ($1 == target ? 1 : 0) }
+    }
+
+    /// Opponent pieces that `color` has captured, weakest first.
+    func captured(by color: PieceColor) -> [PieceType] {
+        var result: [PieceType] = []
+        for type in [PieceType.pawn, .knight, .bishop, .rook, .queen] {
+            let missing = max(0, Self.startingCounts[type]! - count(type, color.opposite))
+            result += Array(repeating: type, count: missing)
+        }
+        return result
+    }
+
+    func material(_ color: PieceColor) -> Int {
+        board.reduce(0) { total, piece in
+            guard let piece, piece.color == color else { return total }
+            return total + Self.values[piece.type]!
+        }
+    }
+}
+
 struct ChessGame {
     private(set) var position: Position
+    /// Every position of the game, starting with the initial one (positions[ply]).
+    private(set) var positions: [Position]
     private(set) var moves: [Move] = []
     private(set) var sanMoves: [String] = []
     private(set) var result: GameResult = .ongoing
@@ -540,8 +569,17 @@ struct ChessGame {
 
     init(position: Position = .start) {
         self.position = position
+        positions = [position]
         repetitionCounts = [position.repetitionKey: 1]
         result = Self.evaluate(position, repetitions: 1)
+    }
+
+    /// Rebuilds a game from stored UCI moves (stops at the first move that doesn't apply).
+    init(replaying uciMoves: [String]) {
+        self.init()
+        for uci in uciMoves {
+            guard let move = Move(uci: uci), play(move) else { break }
+        }
     }
 
     var ply: Int { moves.count }
@@ -557,6 +595,7 @@ struct ChessGame {
         guard !result.isOver, position.legalMoves().contains(move) else { return false }
         let notation = position.san(for: move)
         position = position.applying(move)
+        positions.append(position)
         moves.append(move)
         sanMoves.append(notation)
         let key = position.repetitionKey

@@ -12,7 +12,15 @@ final class GameViewModel: ObservableObject {
     let opponentName: String
     private weak var peer: PeerSession?
 
-    @Published private(set) var game = ChessGame()
+    @Published private(set) var game = ChessGame() {
+        didSet {
+            if game.result.isOver && !oldValue.result.isOver {
+                showGameOver = true
+                onFinished?()
+            }
+            if game.ply != oldValue.ply { viewPly = nil }
+        }
+    }
     @Published private(set) var myColor: PieceColor
     @Published var selected: Int?
     @Published var promotion: PromotionRequest?
@@ -22,6 +30,14 @@ final class GameViewModel: ObservableObject {
     @Published private(set) var rematchPending = false
     @Published private(set) var opponentLeft = false
     @Published var notice: String?
+    @Published var showGameOver = false
+    /// Ply being viewed while browsing earlier moves; nil means the live position.
+    @Published var viewPly: Int?
+
+    /// Identifies the current game in the local history (changes on rematch).
+    private(set) var recordID = UUID()
+    private(set) var startedAt = Date()
+    var onFinished: (() -> Void)?
 
     /// Local two-player game on one device.
     init() {
@@ -40,35 +56,52 @@ final class GameViewModel: ObservableObject {
         peer.onDisconnect = { [weak self] in self?.opponentLeft = true }
     }
 
+    // MARK: Derived state
+
     var flipped: Bool { isOnline && myColor == .black }
     var isMyTurn: Bool { !isOnline || game.position.sideToMove == myColor }
-    var canMove: Bool { !game.result.isOver && isMyTurn && !opponentLeft }
+    var isLive: Bool { viewPly == nil }
+    var canMove: Bool { !game.result.isOver && isMyTurn && !opponentLeft && isLive }
+
+    var shownPly: Int { viewPly ?? game.ply }
+    var shownPosition: Position { game.positions[shownPly] }
+    var shownLastMove: Move? { shownPly > 0 ? game.moves[shownPly - 1] : nil }
 
     var targets: Set<Int> {
-        guard let selected else { return [] }
+        guard let selected, isLive else { return [] }
         return Set(game.legalMoves(from: selected).map(\.to))
     }
 
-    var checkedKingSquare: Int? {
-        let side = game.position.sideToMove
-        return game.position.inCheck(side) ? game.position.kingSquare(side) : nil
+    var checkSquare: Int? {
+        let position = shownPosition
+        let side = position.sideToMove
+        return position.inCheck(side) ? position.kingSquare(side) : nil
     }
 
-    var statusTitle: String {
-        if game.result.isOver {
-            guard isOnline else { return game.result.description }
-            if let winner = game.result.winner { return winner == myColor ? "승리했습니다!" : "패배했습니다" }
-            return "무승부"
-        }
-        if isOnline { return isMyTurn ? "내 차례" : "\(opponentName)님 차례" }
-        return "\(game.position.sideToMove.koreanName) 차례"
+    /// Colour shown at the bottom of the board.
+    var bottomColor: PieceColor { flipped ? .black : .white }
+
+    func name(of color: PieceColor) -> String {
+        guard isOnline else { return color.koreanName }
+        return color == myColor ? "나" : opponentName
     }
 
-    var statusDetail: String? {
-        if game.result.isOver { return isOnline ? game.result.description : nil }
-        if opponentLeft { return nil }
-        return checkedKingSquare != nil ? "체크!" : nil
+    var gameOverTitle: String {
+        guard let winner = game.result.winner else { return "무승부" }
+        if isOnline { return winner == myColor ? "승리했습니다!" : "패배했습니다" }
+        return "\(winner.koreanName) 승리"
     }
+
+    // MARK: Browsing earlier moves
+
+    func show(ply: Int) {
+        let clamped = max(0, min(ply, game.ply))
+        viewPly = clamped == game.ply ? nil : clamped
+        selected = nil
+    }
+
+    func stepBack() { show(ply: shownPly - 1) }
+    func stepForward() { show(ply: shownPly + 1) }
 
     // MARK: Board input
 
@@ -166,15 +199,44 @@ final class GameViewModel: ObservableObject {
     }
 
     private func resetGame(swapColors: Bool) {
+        recordID = UUID()
+        startedAt = Date()
         game = ChessGame()
         if swapColors { myColor = myColor.opposite }
         selected = nil
         promotion = nil
+        viewPly = nil
+        showGameOver = false
         drawOfferPending = false
         incomingDrawOffer = false
         rematchPending = false
         incomingRematch = false
         notice = nil
+    }
+
+    // MARK: History
+
+    func makeRecord(myName: String) -> GameRecord? {
+        guard game.ply > 0 || game.result.isOver else { return nil }
+        let outcome: GameRecord.Outcome
+        let resultText: String
+        switch game.result {
+        case .ongoing:
+            outcome = .unfinished
+            resultText = opponentLeft ? "연결 끊김" : "중단"
+        default:
+            if let winner = game.result.winner {
+                outcome = winner == .white ? .whiteWin : .blackWin
+            } else {
+                outcome = .draw
+            }
+            resultText = game.result.description
+        }
+        return GameRecord(id: recordID, date: startedAt, mode: isOnline ? .online : .local,
+                          myName: myName, opponentName: isOnline ? opponentName : nil,
+                          myColor: isOnline ? myColor : nil,
+                          moves: game.moves.map(\.uci), san: game.sanMoves,
+                          outcome: outcome, resultText: resultText, whiteChances: nil)
     }
 
     // MARK: Network
@@ -216,5 +278,53 @@ final class GameViewModel: ObservableObject {
         case .start:
             break
         }
+    }
+}
+
+/// State for reviewing a stored game and charting Stockfish's win chances.
+final class ReviewViewModel: ObservableObject {
+    let record: GameRecord
+    let game: ChessGame
+    private let store: GameStore
+
+    @Published var ply: Int
+    @Published private(set) var chances: [Double]?
+    @Published private(set) var analyzing = false
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var failed = false
+
+    init(record: GameRecord, store: GameStore) {
+        self.record = record
+        self.store = store
+        game = ChessGame(replaying: record.moves)
+        ply = game.ply
+        chances = record.whiteChances
+    }
+
+    var position: Position { game.positions[ply] }
+    var lastMove: Move? { ply > 0 ? game.moves[ply - 1] : nil }
+    var flipped: Bool { record.mode == .online && record.myColor == .black }
+
+    var checkSquare: Int? {
+        let side = position.sideToMove
+        return position.inCheck(side) ? position.kingSquare(side) : nil
+    }
+
+    func show(ply: Int) { self.ply = max(0, min(ply, game.ply)) }
+
+    func analyze() {
+        guard !analyzing else { return }
+        analyzing = true
+        failed = false
+        progress = 0
+        let id = record.id
+        Stockfish.shared.analyze(positions: game.positions, progress: { [weak self] in
+            self?.progress = $0
+        }, completion: { [weak self, store] result in
+            if let result { store.setChances(result, for: id) }
+            guard let self else { return }
+            self.analyzing = false
+            if let result { self.chances = result } else { self.failed = true }
+        })
     }
 }

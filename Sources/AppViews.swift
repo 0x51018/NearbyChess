@@ -1,0 +1,344 @@
+import SwiftUI
+
+@main
+struct NearbyChessApp: App {
+    @StateObject private var model = AppModel()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(model)
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            switch model.screen {
+            case .menu:
+                MenuView(store: model.store)
+            case .lobby:
+                if let peer = model.peer { LobbyView(peer: peer) }
+            case .game:
+                if let game = model.game { GameView(vm: game) }
+            case .history:
+                HistoryView(store: model.store)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .tint(Theme.green)
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { model.saveCurrentGame() }
+        }
+        .fullScreenCover(item: $model.reviewing) { record in
+            ReviewView(record: record, store: model.store) { model.reviewing = nil }
+        }
+    }
+}
+
+// MARK: - Menu
+
+struct MenuView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var store: GameStore
+    @State private var editingName = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                HStack(spacing: 14) {
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Theme.green)
+                        .frame(width: 60, height: 60)
+                        .overlay(PieceView(piece: Piece(type: .knight, color: .white), size: 44))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("근거리 체스").font(.title.bold()).foregroundStyle(Theme.text)
+                        Text("인터넷 없이 근처 기기와 대국").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                    }
+                    Spacer()
+                }
+                .padding(.top, 24)
+
+                Button {
+                    editingName = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Avatar(name: model.displayName, color: .white, size: 46)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(model.displayName).font(.headline).foregroundStyle(Theme.text)
+                            Text("내 닉네임 · 탭하여 변경").font(.caption).foregroundStyle(Theme.mutedText)
+                        }
+                        Spacer()
+                        Image(systemName: "pencil").foregroundStyle(Theme.secondaryText)
+                    }
+                    .card()
+                }
+                .buttonStyle(.plain)
+
+                VStack(spacing: 12) {
+                    Button { model.openLobby() } label: {
+                        MenuButtonLabel(icon: "antenna.radiowaves.left.and.right", title: "근처 친구와 대국",
+                                        subtitle: "Wi-Fi로 가까운 기기와 연결")
+                    }
+                    .buttonStyle(ChunkyButtonStyle(kind: .primary, height: 74))
+
+                    Button { model.startLocalGame() } label: {
+                        MenuButtonLabel(icon: "person.2.fill", title: "한 기기에서 2인 대국",
+                                        subtitle: "한 화면에서 번갈아 두기")
+                    }
+                    .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 74))
+
+                    Button { model.openHistory() } label: {
+                        MenuButtonLabel(icon: "clock.arrow.circlepath", title: "대국 기록",
+                                        subtitle: store.records.isEmpty ? "저장된 대국 없음" : "\(store.records.count)개 저장됨 · Stockfish 분석")
+                    }
+                    .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 74))
+                }
+
+                Text("두 기기 모두 Wi-Fi를 켜 두세요. 공유기 연결이나 인터넷은 필요 없습니다. 개인용 핫스팟을 켠 기기는 연결할 수 없습니다.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedText)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 8)
+            }
+            .padding(20)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+        }
+        .sheet(isPresented: $editingName) {
+            NicknameSheet(initial: model.nickname) { model.nickname = $0 }
+        }
+    }
+}
+
+struct MenuButtonLabel: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .semibold))
+                .frame(width: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(subtitle).font(.caption).opacity(0.8)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).opacity(0.7)
+        }
+        .padding(.horizontal, 18)
+    }
+}
+
+struct NicknameSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: String
+    let onSave: (String) -> Void
+
+    init(initial: String, onSave: @escaping (String) -> Void) {
+        _draft = State(initialValue: initial)
+        self.onSave = onSave
+    }
+
+    private var trimmed: String {
+        String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("닉네임").font(.title2.bold()).foregroundStyle(Theme.text)
+            Text("근처 기기의 방 목록과 대국 기록에 표시됩니다. 이 기기에 저장됩니다.")
+                .font(.footnote).foregroundStyle(Theme.mutedText)
+            TextField("닉네임", text: $draft)
+                .font(.title3)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.raised))
+                .foregroundStyle(Theme.text)
+                .submitLabel(.done)
+                .onSubmit(save)
+            Button("저장", action: save)
+                .buttonStyle(ChunkyButtonStyle())
+                .disabled(trimmed.isEmpty)
+            Spacer()
+        }
+        .padding(24)
+        .background(Theme.surface.ignoresSafeArea())
+        .presentationDetents([.height(320)])
+    }
+
+    private func save() {
+        guard !trimmed.isEmpty else { return }
+        onSave(trimmed)
+        dismiss()
+    }
+}
+
+// MARK: - Lobby
+
+struct LobbyView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var peer: PeerSession
+    @State private var colorChoice: ColorChoice = .white
+
+    enum ColorChoice: CaseIterable, Identifiable {
+        case white, random, black
+        var id: Self { self }
+        var label: String {
+            switch self {
+            case .white: return "백 (선공)"
+            case .random: return "무작위"
+            case .black: return "흑"
+            }
+        }
+    }
+
+    private var resolvedColor: PieceColor {
+        switch colorChoice {
+        case .white: return .white
+        case .black: return .black
+        case .random: return Bool.random() ? .white : .black
+        }
+    }
+
+    private var isConnecting: Bool {
+        if case .connecting = peer.status { return true }
+        return false
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(title: "근처 친구와 대국") { model.backToMenu() }
+            ScrollView {
+                VStack(spacing: 14) {
+                    hostCard
+                    joinCard
+                    if let error = peer.lastError {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ConnectionLogView(peer: peer)
+                    Text("한 사람이 방을 열고, 다른 사람이 ‘방 찾기’에서 참가하세요. 두 기기 모두 Wi-Fi가 켜져 있어야 합니다(네트워크 연결은 필요 없음).")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.mutedText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(16)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .onAppear {
+            if peer.status == .idle { peer.startBrowsing() }
+        }
+    }
+
+    private var hostCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("방 만들기").font(.headline).foregroundStyle(Theme.text)
+            if peer.status == .hosting {
+                HStack(spacing: 12) {
+                    ProgressView().tint(Theme.green)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("상대가 참가하기를 기다리는 중…").foregroundStyle(Theme.text)
+                        Text("방 이름: \(peer.myPeerID.displayName)").font(.caption).foregroundStyle(Theme.mutedText)
+                    }
+                }
+                Button("방 닫기") { peer.cancelHosting() }
+                    .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 46))
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(ColorChoice.allCases) { choice in
+                        Button { colorChoice = choice } label: {
+                            VStack(spacing: 6) {
+                                switch choice {
+                                case .white: PieceView(piece: Piece(type: .king, color: .white), size: 34)
+                                case .black: PieceView(piece: Piece(type: .king, color: .black), size: 34)
+                                case .random: Image(systemName: "shuffle").font(.system(size: 22, weight: .bold))
+                                        .frame(height: 40).foregroundStyle(Theme.secondaryText)
+                                }
+                                Text(choice.label).font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 80)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.raised))
+                            .overlay(RoundedRectangle(cornerRadius: 10)
+                                .stroke(colorChoice == choice ? Theme.green : Color.clear, lineWidth: 2.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Button("방 열기") { peer.host(as: resolvedColor) }
+                    .buttonStyle(ChunkyButtonStyle())
+                    .disabled(isConnecting)
+            }
+        }
+        .card()
+    }
+
+    private var joinCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("방 찾기").font(.headline).foregroundStyle(Theme.text)
+                Spacer()
+                if peer.status == .browsing { ProgressView().tint(Theme.secondaryText) }
+            }
+            switch peer.status {
+            case .hosting:
+                Text("방을 연 동안에는 다른 방을 찾지 않습니다.").font(.subheadline).foregroundStyle(Theme.mutedText)
+            case .connecting(let name):
+                HStack(spacing: 12) {
+                    ProgressView().tint(Theme.green)
+                    Text("\(name)님에게 연결하는 중…").foregroundStyle(Theme.text)
+                }
+            default:
+                if peer.foundPeers.isEmpty {
+                    Text("근처에서 열린 방을 찾는 중…").font(.subheadline).foregroundStyle(Theme.mutedText)
+                } else {
+                    ForEach(peer.foundPeers, id: \.self) { found in
+                        HStack(spacing: 12) {
+                            Avatar(name: found.displayName, color: .black, size: 38)
+                            Text(found.displayName).font(.headline).foregroundStyle(Theme.text)
+                            Spacer()
+                            Button("참가") { peer.join(found) }
+                                .buttonStyle(ChunkyButtonStyle(height: 38))
+                                .frame(width: 84)
+                        }
+                    }
+                }
+            }
+        }
+        .card()
+    }
+}
+
+struct ConnectionLogView: View {
+    @ObservedObject var peer: PeerSession
+
+    var body: some View {
+        if !peer.log.isEmpty {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(peer.log.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                    }
+                }
+                .font(.caption.monospaced())
+                .foregroundStyle(Theme.mutedText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .padding(.top, 6)
+            } label: {
+                Text("연결 기록").font(.subheadline).foregroundStyle(Theme.secondaryText)
+            }
+            .tint(Theme.secondaryText)
+        }
+    }
+}
