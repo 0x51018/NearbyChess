@@ -33,5 +33,10 @@ swiftc -O Sources/ChessEngine.swift Tests/EngineTests/main.swift -o /tmp/engine-
 
 ## 라이선스 참고
 
-Stockfish는 GPLv3다. 이 저장소에는 Stockfish 소스가 들어 있지 않지만, 빌드된 앱은 Stockfish를 포함하므로
-앱을 배포할 때는 GPLv3 조건을 따라야 한다.
+| 구성 요소 | 출처 | 라이선스 |
+|---|---|---|
+| Stockfish 17.1 (분석·AI 대국) | stockfishchess.org — 저장소에 포함하지 않고 빌드 때 받음 | GPLv3 |
+| 기물 그래픽 `Resources/Assets.xcassets/Pieces` | cburnett, Colin M.L. Burnett (lichess 경유) | GPLv2+ |
+| 효과음 `Resources/Sounds` | lichess `public/sound/standard` (Move, Capture, GenericNotify를 CAF로 변환) | AGPLv3+ |
+
+빌드된 앱은 위 구성 요소를 포함하므로 배포할 때는 GPLv3·AGPLv3 조건을 따라야 한다.

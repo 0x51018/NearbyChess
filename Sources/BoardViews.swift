@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 enum DropResult { case moved, pending, rejected }
 
@@ -9,6 +8,36 @@ struct BoardInteraction {
     var canDrag: (Int) -> Bool
     var beginDrag: (Int) -> Void
     var drop: (_ from: Int, _ to: Int) -> DropResult
+}
+
+/// How fast pieces slide; chosen in Settings.
+enum MoveSpeed: String, CaseIterable, Identifiable {
+    case fast, normal, slow, off
+    var id: Self { self }
+    static let storageKey = "moveSpeed"
+
+    var label: String {
+        switch self {
+        case .fast: return "빠름"
+        case .normal: return "보통"
+        case .slow: return "느림"
+        case .off: return "끔"
+        }
+    }
+
+    var duration: Double {
+        switch self {
+        case .fast: return 0.08
+        case .normal: return 0.12
+        case .slow: return 0.2
+        case .off: return 0
+        }
+    }
+
+    /// Quick start, firm stop: the piece gets most of the way at once and settles without drifting.
+    var animation: Animation? {
+        duration > 0 ? .timingCurve(0.2, 0.8, 0.25, 1, duration: duration) : nil
+    }
 }
 
 private struct PlacedPiece: Identifiable {
@@ -30,8 +59,7 @@ struct BoardView: View {
     let size: CGFloat
     var interaction: BoardInteraction?
 
-    static let moveDuration = 0.18
-
+    @AppStorage(MoveSpeed.storageKey) private var moveSpeed: MoveSpeed = .normal
     @State private var dragFrom: Int?
     @State private var dragPoint: CGPoint = .zero
     /// Piece that was just dropped by hand: it must not slide again from its old square.
@@ -80,19 +108,20 @@ struct BoardView: View {
         ZStack {
             ForEach(placedPieces) { item in
                 let dragging = item.square == dragFrom
-                PieceView(piece: item.piece, size: cell * 0.84)
-                    .scaleEffect(dragging ? 1.18 : 1)
+                PieceView(piece: item.piece, size: cell * 0.76)
+                    .scaleEffect(dragging ? 1.15 : 1)
                     .shadow(color: .black.opacity(dragging ? 0.35 : 0), radius: 6, y: 4)
                     .position(dragging ? dragPoint : center(of: item.square))
-                    .zIndex(dragging ? 2 : 1)
+                    // The piece that just moved is drawn above the one it captures.
+                    .zIndex(dragging ? 3 : (item.square == lastMove?.to ? 2 : 1))
                     .transaction { t in
                         if dragging || item.id == snapID { t.animation = nil }
                     }
-                    .transition(.opacity)
+                    .transition(captureTransition)
             }
         }
         .frame(width: size, height: size)
-        .animation(.easeOut(duration: Self.moveDuration), value: pieceIDs)
+        .animation(moveSpeed.animation, value: pieceIDs)
         .allowsHitTesting(false)
     }
 
@@ -118,6 +147,13 @@ struct BoardView: View {
         }
         .frame(width: size, height: size)
         .allowsHitTesting(false)
+    }
+
+    /// A captured piece stays until the capturing piece lands on it, then vanishes at once.
+    private var captureTransition: AnyTransition {
+        let duration = moveSpeed.duration
+        return .asymmetric(insertion: .opacity,
+                           removal: .opacity.animation(.linear(duration: 0.01).delay(duration * 0.85)))
     }
 
     // MARK: Drag
@@ -212,69 +248,34 @@ private struct SquareBackground: View {
 
 // MARK: - Pieces
 
-/// Chess piece drawn from a cached bitmap (one image view per piece instead of stacked text layers).
+/// Chess piece from the cburnett vector set (Colin M.L. Burnett, GPLv2+), stored in the asset catalog.
 struct PieceView: View {
     let piece: Piece
     let size: CGFloat
-    @Environment(\.displayScale) private var displayScale
+
+    /// The artwork fills its square; `size` is the nominal glyph size, the box is a bit larger.
+    static let boxRatio: CGFloat = 1.2
 
     var body: some View {
-        Image(uiImage: PieceImages.image(for: piece, pointSize: size, scale: displayScale))
+        Image(Self.assetName(piece))
             .resizable()
-            .frame(width: size * PieceImages.boxRatio, height: size * PieceImages.boxRatio)
+            .interpolation(.high)
+            .frame(width: size * Self.boxRatio, height: size * Self.boxRatio)
             .accessibilityLabel("\(piece.color.koreanName) \(piece.type.koreanName)")
     }
-}
 
-enum PieceImages {
-    static let boxRatio: CGFloat = 1.2
-    private static var cache: [String: UIImage] = [:]
-
-    static func image(for piece: Piece, pointSize: CGFloat, scale: CGFloat) -> UIImage {
-        let key = "\(piece.fenChar)-\(Int((pointSize * scale).rounded()))"
-        if let cached = cache[key] { return cached }
-
-        let side = pointSize * boxRatio
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = false
-        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
-            let isWhite = piece.color == .white
-            let font = UIFont.systemFont(ofSize: pointSize)
-            let glyph = solidGlyph(piece.type) + "\u{FE0E}"
-            func text(_ color: UIColor) -> NSAttributedString {
-                NSAttributedString(string: glyph, attributes: [.font: font, .foregroundColor: color])
-            }
-            let fill = text(isWhite ? .white : UIColor(white: 0.10, alpha: 1))
-            let edge = text(isWhite ? UIColor(white: 0.10, alpha: 1) : UIColor(white: 0.93, alpha: 1))
-            let glyphSize = fill.size()
-            let origin = CGPoint(x: (side - glyphSize.width) / 2, y: (side - glyphSize.height) / 2)
-            let stroke = max(0.6, pointSize * (isWhite ? 0.035 : 0.022))
-
-            let cg = context.cgContext
-            cg.setShadow(offset: CGSize(width: 0, height: pointSize * 0.025), blur: pointSize * 0.04,
-                         color: UIColor.black.withAlphaComponent(0.3).cgColor)
-            cg.beginTransparencyLayer(auxiliaryInfo: nil)
-            for i in 0..<8 {
-                let angle = Double(i) / 8 * 2 * .pi
-                edge.draw(at: CGPoint(x: origin.x + cos(angle) * stroke, y: origin.y + sin(angle) * stroke))
-            }
-            fill.draw(at: origin)
-            cg.endTransparencyLayer()
+    static func assetName(_ piece: Piece) -> String {
+        let color = piece.color == .white ? "w" : "b"
+        let type: String
+        switch piece.type {
+        case .king: type = "K"
+        case .queen: type = "Q"
+        case .rook: type = "R"
+        case .bishop: type = "B"
+        case .knight: type = "N"
+        case .pawn: type = "P"
         }
-        cache[key] = image
-        return image
-    }
-
-    private static func solidGlyph(_ type: PieceType) -> String {
-        switch type {
-        case .king: return "♚"
-        case .queen: return "♛"
-        case .rook: return "♜"
-        case .bishop: return "♝"
-        case .knight: return "♞"
-        case .pawn: return "♟"
-        }
+        return color + type
     }
 }
 

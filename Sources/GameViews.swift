@@ -58,17 +58,24 @@ struct GameView: View {
             .padding(24)
             .presentationDetents([.medium])
         }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            Feedback.shared.gameStarted()
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: vm.game.ply) { old, new in
-            if new == old + 1 { Feedback.shared.moved(san: vm.game.sanMoves.last ?? "") }
+            if new == old + 1 {
+                Feedback.shared.moved(san: vm.game.sanMoves.last ?? "")
+            } else if new == 0 && old > 0 && !vm.game.result.isOver {
+                Feedback.shared.gameStarted()  // rematch / new game
+            }
         }
         .onChange(of: vm.game.result.isOver) { _, over in
             guard over else { return }
-            if let winner = vm.game.result.winner, vm.playsOneSide {
-                Feedback.shared.gameEnded(winner == vm.myColor ? .win : .loss)
+            if let winner = vm.game.result.winner {
+                Feedback.shared.gameEnded(vm.playsOneSide && winner != vm.myColor ? .loss : .win)
             } else {
-                Feedback.shared.gameEnded(.neutral)
+                Feedback.shared.gameEnded(.draw)
             }
         }
         .onChange(of: vm.viewPly) { old, new in

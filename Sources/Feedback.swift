@@ -1,8 +1,10 @@
 import AVFoundation
 import UIKit
 
-/// Move sounds (synthesised at launch, no audio files) and haptics.
-/// Sounds follow the silent switch (ambient session) and both can be turned off in the menu.
+/// Move sounds and haptics.
+/// Sounds are lichess's "standard" set (AGPLv3+, recorded wooden pieces), bundled as CAF files;
+/// a synthesised fallback is used only if a file is missing. Sounds follow the silent switch
+/// (ambient session) and both sound and vibration can be turned off in Settings.
 @MainActor
 final class Feedback {
     static let shared = Feedback()
@@ -10,8 +12,10 @@ final class Feedback {
     static let soundKey = "soundOn"
     static let hapticsKey = "hapticsOn"
 
-    enum Sound: CaseIterable { case move, capture, castle, check, gameEnd }
-    enum Ending { case win, loss, neutral }
+    enum Sound: CaseIterable { case move, capture, notify }
+    enum Ending { case win, loss, draw }
+
+    private static let files: [Sound: String] = [.move: "Move", .capture: "Capture", .notify: "GenericNotify"]
 
     private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
     private let engine = AVAudioEngine()
@@ -34,7 +38,7 @@ final class Feedback {
         mediumImpact.prepare()
         try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
-        for sound in Sound.allCases { buffers[sound] = synthesize(sound) }
+        for sound in Sound.allCases { buffers[sound] = load(sound) ?? synthesize(sound) }
         for _ in 0..<4 {
             let player = AVAudioPlayerNode()
             engine.attach(player)
@@ -46,32 +50,28 @@ final class Feedback {
 
     /// Sound + haptic for a move, chosen from its SAN.
     func moved(san: String) {
-        let sound: Sound
-        if san.contains("+") || san.contains("#") {
-            sound = .check
-        } else if san.hasPrefix("O-O") {
-            sound = .castle
-        } else if san.contains("x") {
-            sound = .capture
-        } else {
-            sound = .move
-        }
-        play(sound)
+        let isCapture = san.contains("x")
+        play(isCapture ? .capture : .move)
         guard hapticsOn else { return }
-        switch sound {
-        case .move: lightImpact.impactOccurred()
-        case .capture, .castle: mediumImpact.impactOccurred()
-        case .check: notification.notificationOccurred(.warning)
-        case .gameEnd: break
+        if san.contains("+") || san.contains("#") {
+            notification.notificationOccurred(.warning)
+        } else if isCapture || san.hasPrefix("O-O") {
+            mediumImpact.impactOccurred()
+        } else {
+            lightImpact.impactOccurred()
         }
     }
 
+    func gameStarted() {
+        play(.notify)
+    }
+
     func gameEnded(_ ending: Ending) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            self.play(.gameEnd)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            self.play(.notify)
             guard self.hapticsOn else { return }
             switch ending {
-            case .win, .neutral: self.notification.notificationOccurred(.success)
+            case .win, .draw: self.notification.notificationOccurred(.success)
             case .loss: self.notification.notificationOccurred(.error)
             }
         }
@@ -94,7 +94,37 @@ final class Feedback {
         player.play()
     }
 
-    // MARK: Synthesis
+    // MARK: Loading
+
+    /// Reads a bundled sound and converts it to the engine format if needed.
+    private func load(_ sound: Sound) -> AVAudioPCMBuffer? {
+        guard let name = Self.files[sound],
+              let url = Bundle.main.url(forResource: name, withExtension: "caf"),
+              let file = try? AVAudioFile(forReading: url),
+              let source = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                            frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: source)) != nil else { return nil }
+        if source.format == format { return source }
+        guard let converter = AVAudioConverter(from: source.format, to: format) else { return nil }
+        let ratio = format.sampleRate / source.format.sampleRate
+        guard let output = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: AVAudioFrameCount(Double(source.frameLength) * ratio) + 1024)
+        else { return nil }
+        var consumed = false
+        var error: NSError?
+        converter.convert(to: output, error: &error) { _, status in
+            if consumed {
+                status.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            status.pointee = .haveData
+            return source
+        }
+        return error == nil ? output : nil
+    }
+
+    // MARK: Synthesised fallback
 
     private func synthesize(_ sound: Sound) -> AVAudioPCMBuffer {
         switch sound {
@@ -104,17 +134,7 @@ final class Feedback {
             return render(0.17) { t in
                 (Self.knock(t, freq: 310, decay: 32, noise: 0.5) + Self.knock(t, freq: 620, decay: 60, noise: 0) * 0.4) * 0.6
             }
-        case .castle:
-            return render(0.22) { t in
-                (Self.knock(t, freq: 520, decay: 55, noise: 0.25) + Self.knock(t - 0.08, freq: 470, decay: 55, noise: 0.25)) * 0.5
-            }
-        case .check:
-            return render(0.26) { t in
-                let first = t < 0.11 ? sin(2 * .pi * 880 * t) * Self.envelope(t, attack: 0.004, decay: 18) : 0
-                let second = t >= 0.09 ? sin(2 * .pi * 1175 * (t - 0.09)) * Self.envelope(t - 0.09, attack: 0.004, decay: 14) : 0
-                return (first + second) * 0.22
-            }
-        case .gameEnd:
+        case .notify:
             return render(0.8) { t in
                 let notes = [523.25, 659.25, 783.99]
                 return notes.enumerated().reduce(0.0) { sum, item in

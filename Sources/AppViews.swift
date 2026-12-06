@@ -122,6 +122,7 @@ struct SettingsView: View {
     @State private var editingName = false
     @AppStorage(Feedback.soundKey) private var soundOn = true
     @AppStorage(Feedback.hapticsKey) private var hapticsOn = true
+    @AppStorage(MoveSpeed.storageKey) private var moveSpeed: MoveSpeed = .normal
 
     private var versionText: String {
         let info = Bundle.main.infoDictionary
@@ -165,6 +166,16 @@ struct SettingsView: View {
                     Text("효과음은 기기의 무음 스위치를 따릅니다.")
                         .font(.caption).foregroundStyle(Theme.mutedText).padding(.horizontal, 4)
 
+                    sectionTitle("체스판").padding(.top, 12)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("기물 이동 속도").foregroundStyle(Theme.text)
+                        Picker("기물 이동 속도", selection: $moveSpeed) {
+                            ForEach(MoveSpeed.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .card()
+
                     sectionTitle("정보").padding(.top, 12)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -173,8 +184,12 @@ struct SettingsView: View {
                             Text(versionText).foregroundStyle(Theme.secondaryText)
                         }
                         Divider().overlay(Theme.raised)
-                        Text("분석과 AI 대국에는 Stockfish 17.1(GPLv3)을 사용합니다. stockfishchess.org")
-                            .font(.caption).foregroundStyle(Theme.mutedText)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("분석·AI 대국: Stockfish 17.1 (GPLv3) · stockfishchess.org")
+                            Text("기물: cburnett, Colin M.L. Burnett (GPLv2+)")
+                            Text("효과음: lichess standard 세트 (AGPLv3+) · lichess.org")
+                        }
+                        .font(.caption).foregroundStyle(Theme.mutedText)
                     }
                     .font(.subheadline)
                     .card()
