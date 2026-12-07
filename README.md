@@ -31,12 +31,18 @@ swiftc -O Sources/ChessEngine.swift Tests/EngineTests/main.swift -o /tmp/engine-
 
 원격 작업: `scripts/mac.env.example`을 `scripts/mac.env`로 복사해 Mac 주소를 넣는다.
 
-## 라이선스 참고
+## 라이선스
+
+이 앱은 **GNU General Public License v3.0**으로 공개한다(전문은 [`LICENSE`](LICENSE)).
+Copyright (C) 2026 younhj. 이 프로그램은 자유 소프트웨어이며 GPLv3 조건에 따라 재배포·수정할 수 있다.
+어떠한 보증도 없다.
+
+함께 배포되는 구성 요소:
 
 | 구성 요소 | 출처 | 라이선스 |
 |---|---|---|
-| Stockfish 17.1 (분석·AI 대국) | stockfishchess.org — 저장소에 포함하지 않고 빌드 때 받음 | GPLv3 |
-| 기물 그래픽 `Resources/Assets.xcassets/Pieces` | cburnett, Colin M.L. Burnett (lichess 경유) | GPLv2+ |
-| 효과음 `Resources/Sounds` | lichess `public/sound/standard` (Move, Capture, GenericNotify를 CAF로 변환) | AGPLv3+ |
+| Stockfish 17.1 (분석·AI 대국) | https://github.com/official-stockfish/Stockfish/tree/sf_17.1 — 수정 없이 사용, 빌드 때 `scripts/mac-side/fetch-stockfish.sh`로 받음. NNUE 네트워크 `nn-1c0000000000.nnue`, `nn-37f18f62d772.nnue`는 https://tests.stockfishchess.org/nns | GPLv3 |
+| 기물 그래픽 `Resources/Assets.xcassets/Pieces` | cburnett, Colin M.L. Burnett (https://github.com/lichess-org/lila/tree/master/public/piece/cburnett) | GPLv2+ |
+| 효과음 `Resources/Sounds` | lichess `public/sound/standard`의 Move, Capture, GenericNotify를 44.1kHz 모노 CAF로 변환 (https://github.com/lichess-org/lila) | AGPLv3+ |
 
-빌드된 앱은 위 구성 요소를 포함하므로 배포할 때는 GPLv3·AGPLv3 조건을 따라야 한다.
+AGPLv3 효과음은 GPLv3 13조에 따라 이 프로그램과 함께 배포한다.

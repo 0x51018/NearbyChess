@@ -194,7 +194,17 @@ struct SettingsView: View {
                             Text(versionText).foregroundStyle(Theme.secondaryText)
                         }
                         Divider().overlay(Theme.raised)
+                        Link(destination: URL(string: "https://github.com/0x51018/NearbyChess")!) {
+                            HStack {
+                                Text("소스 코드 (GPLv3)").foregroundStyle(Theme.text)
+                                Spacer()
+                                Text("github.com/0x51018/NearbyChess").foregroundStyle(Theme.green)
+                                Image(systemName: "arrow.up.right").foregroundStyle(Theme.green)
+                            }
+                        }
+                        Divider().overlay(Theme.raised)
                         VStack(alignment: .leading, spacing: 6) {
+                            Text("이 앱은 GNU GPL v3로 배포되는 자유 소프트웨어입니다. 소스 코드를 받아 수정·재배포할 수 있으며, 어떠한 보증도 없습니다.")
                             Text("분석·AI 대국: Stockfish 17.1 (GPLv3) · stockfishchess.org")
                             Text("기물: cburnett, Colin M.L. Burnett (GPLv2+)")
                             Text("효과음: lichess standard 세트 (AGPLv3+) · lichess.org")
