@@ -71,8 +71,8 @@ struct MenuView: View {
                         .frame(width: 60, height: 60)
                         .overlay(PieceView(piece: Piece(type: .knight, color: .white), size: 44))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("근거리 체스").font(.title.bold()).foregroundStyle(Theme.text)
-                        Text("인터넷 없이 근처 기기와 대국").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                        Text("Offline Chess").font(.title.bold()).foregroundStyle(Theme.text)
+                        Text("인터넷 없이, 어디서나 두는 체스").font(.subheadline).foregroundStyle(Theme.secondaryText)
                     }
                     Spacer()
                     Button { model.openSettings() } label: {
@@ -112,7 +112,7 @@ struct MenuView: View {
                     .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 74))
                 }
 
-                Text("두 기기 모두 Wi-Fi를 켜 두세요. 공유기 연결이나 인터넷은 필요 없습니다. 개인용 핫스팟을 켠 기기는 연결할 수 없습니다.")
+                Text("모든 기능이 인터넷 없이 동작합니다. 근처 친구와 둘 때는 두 기기 모두 Wi-Fi만 켜 두세요(네트워크 연결은 필요 없음).")
                     .font(.footnote)
                     .foregroundStyle(Theme.mutedText)
                     .multilineTextAlignment(.center)

@@ -2,11 +2,11 @@
 title: 개인정보처리방침
 ---
 
-# 개인정보처리방침 — 근거리 체스 (Nearby Chess)
+# 개인정보처리방침 — Offline Chess (오프라인 체스)
 
 시행일: 2026년 12월 7일
 
-근거리 체스는 **개인정보를 수집하지 않습니다.** 개발자는 앱을 통해 어떤 데이터도 받거나 저장하지 않으며,
+Offline Chess는 **개인정보를 수집하지 않습니다.** 개발자는 앱을 통해 어떤 데이터도 받거나 저장하지 않으며,
 광고, 분석 도구, 추적 기능이 없고 서버도 운영하지 않습니다.
 
 ## 기기 안에만 저장되는 정보
@@ -40,9 +40,9 @@ title: 개인정보처리방침
 
 ---
 
-# Privacy Policy — Nearby Chess
+# Privacy Policy — Offline Chess
 
-Effective December 7, 2026. Nearby Chess **does not collect any personal data**. It has no ads, analytics, tracking or servers.
+Effective December 7, 2026. Offline Chess **does not collect any personal data**. It has no ads, analytics, tracking or servers.
 Your nickname, settings, game history and an app-generated device identifier stay on your device. During nearby play, your
 nickname, that identifier and game moves are exchanged directly with the nearby opponent's device over Apple's
 MultipeerConnectivity, without going through the internet. Contact: [GitHub issues](https://github.com/0x51018/NearbyChess/issues).
