@@ -25,3 +25,11 @@ xcodebuild -quiet -allowProvisioningUpdates \
   -exportPath "$private_dir/export-b$build" > "$private_dir/upload-b$build.log" 2>&1 \
   || fail "export/upload step; see upload-b$build.log"
 print "TESTFLIGHT_UPLOAD_SUBMITTED build $build" | tee "$result"
+
+# Housekeeping: Xcode leaves ~150 MB of distribution temp files per upload; the export copy isn't needed
+# once uploaded; keep only the two newest archives.
+setopt null_glob
+rm -rf "$(getconf DARWIN_USER_TEMP_DIR)"/XcodeDistPipeline.* "$(getconf DARWIN_USER_TEMP_DIR)"/*.xcdistributionlogs
+rm -rf "$private_dir/export-b$build"
+old_archives=("$private_dir"/NearbyChess-b*.xcarchive(Nom[3,-1]))
+(( ${#old_archives} )) && rm -rf "${old_archives[@]}"
