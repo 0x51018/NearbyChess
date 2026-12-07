@@ -124,23 +124,19 @@ final class AppModel: ObservableObject {
     // computer: [-level 1...8] [-color white|black]
 
     private func startAutomationIfRequested() {
-        let args = ProcessInfo.processInfo.arguments
-        func value(after flag: String) -> String? {
-            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
-            return args[i + 1]
-        }
-        if args.contains("-seedhistory") { seedHistoryForScreenshots() }
-        guard let role = value(after: "-autotest") else { return }
-        if let name = value(after: "-nickname") { nickname = name }
-        autoMoves = (value(after: "-automoves") ?? "").split(separator: ",").compactMap { Move(uci: String($0)) }
-        autoDrop = value(after: "-autodrop").flatMap(Move.init(uci:))
+        #if DEBUG
+        if LaunchFlags.contains("-seedhistory") { seedHistoryForScreenshots() }
+        guard let role = LaunchFlags.value(after: "-autotest") else { return }
+        if let name = LaunchFlags.value(after: "-nickname") { nickname = name }
+        autoMoves = (LaunchFlags.value(after: "-automoves") ?? "").split(separator: ",").compactMap { Move(uci: String($0)) }
+        autoDrop = LaunchFlags.value(after: "-autodrop").flatMap(Move.init(uci:))
 
         DispatchQueue.main.async {
             switch role {
             case "local":
-                self.startLocalGame(timeControl: value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited,
-                                    orientation: value(after: "-orientation").flatMap(LocalOrientation.init(rawValue:)) ?? .fixed,
-                                    manualClock: args.contains("-manualclock"))
+                self.startLocalGame(timeControl: LaunchFlags.value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited,
+                                    orientation: LaunchFlags.value(after: "-orientation").flatMap(LocalOrientation.init(rawValue:)) ?? .fixed,
+                                    manualClock: LaunchFlags.contains("-manualclock"))
             case "host":
                 self.openLobby()
                 self.peer?.host(as: .white)
@@ -151,9 +147,9 @@ final class AppModel: ObservableObject {
             case "setup": self.openComputerSetup()
             case "settings": self.openSettings()
             case "computer":
-                let level = ComputerLevel.level(Int(value(after: "-level") ?? "3") ?? 3)
-                self.startComputerGame(level: level, color: value(after: "-color") == "black" ? .black : .white,
-                                       timeControl: value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited)
+                let level = ComputerLevel.level(Int(LaunchFlags.value(after: "-level") ?? "3") ?? 3)
+                self.startComputerGame(level: level, color: LaunchFlags.value(after: "-color") == "black" ? .black : .white,
+                                       timeControl: LaunchFlags.value(after: "-time").flatMap(TimeControl.init(id:)) ?? .unlimited)
             case "review":
                 self.openHistory()
                 self.reviewing = self.store.records.first?.resolvingNames(self.knownPlayers)
@@ -163,8 +159,10 @@ final class AppModel: ObservableObject {
                 self?.automationTick(role: role)
             }
         }
+        #endif
     }
 
+    #if DEBUG
     /// Sample nearby games for checking the history screens in the simulator (launch argument only).
     private func seedHistoryForScreenshots() {
         let opponent = "SIM-DEVICE-1"
@@ -200,4 +198,5 @@ final class AppModel: ObservableObject {
             game.play(next)
         }
     }
+    #endif
 }

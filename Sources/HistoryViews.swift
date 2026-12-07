@@ -4,7 +4,7 @@ struct HistoryView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var store: GameStore
     @ObservedObject var known: KnownPlayers
-    @State private var tab: Tab = ProcessInfo.processInfo.arguments.contains("-opponents") ? .opponents : .games
+    @State private var tab: Tab = LaunchFlags.contains("-opponents") ? .opponents : .games
     /// Opponent key the game list is filtered to.
     @State private var filter: String?
 
@@ -252,7 +252,7 @@ struct ReviewView: View {
         .background(Theme.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear {
-            if ProcessInfo.processInfo.arguments.contains("-autoanalyze") { vm.analyze() }
+            if LaunchFlags.contains("-autoanalyze") { vm.analyze() }
         }
         .onChange(of: vm.ply) { old, new in
             if new == old + 1 { Feedback.shared.step(san: vm.record.san[new - 1]) }

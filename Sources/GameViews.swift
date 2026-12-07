@@ -101,7 +101,7 @@ struct GameView: View {
     @ViewBuilder
     private func layout(for size: CGSize) -> some View {
         let wide = size.width > size.height * 1.15
-        if vm.manualClock && (wide || ProcessInfo.processInfo.arguments.contains("-sideclock")) {
+        if vm.manualClock && (wide || LaunchFlags.contains("-sideclock")) {
             clockColumnLayout(size)
         } else if wide {
             landscape(size)

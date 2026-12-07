@@ -43,7 +43,7 @@ final class Feedback {
         try? session.setPreferredIOBufferDuration(0.005)
         try? session.setActive(true)
         for sound in Sound.allCases { buffers[sound] = (load(sound) ?? synthesize(sound)).trimmingLeadingSilence() }
-        if ProcessInfo.processInfo.arguments.contains("-soundcheck") {
+        if LaunchFlags.contains("-soundcheck") {
             for sound in Sound.allCases {
                 let ms = Double(buffers[sound]?.frameLength ?? 0) / format.sampleRate * 1000
                 NSLog("SOUNDCHECK %@ %.1f ms (file: %@)", "\(sound)", ms, load(sound) == nil ? "missing" : "ok")

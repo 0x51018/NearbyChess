@@ -45,7 +45,7 @@ struct RootView: View {
         .onAppear {
             Feedback.shared.prepare()
             // Simulator checks: force landscape (there is no remote way to rotate the simulator).
-            if ProcessInfo.processInfo.arguments.contains("-landscape"),
+            if LaunchFlags.contains("-landscape"),
                let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
             }
@@ -199,6 +199,15 @@ struct SettingsView: View {
                                 Text("소스 코드 (GPLv3)").foregroundStyle(Theme.text)
                                 Spacer()
                                 Text("github.com/0x51018/NearbyChess").foregroundStyle(Theme.green)
+                                Image(systemName: "arrow.up.right").foregroundStyle(Theme.green)
+                            }
+                        }
+                        Divider().overlay(Theme.raised)
+                        Link(destination: URL(string: "https://0x51018.github.io/NearbyChess/privacy.html")!) {
+                            HStack {
+                                Text("개인정보처리방침").foregroundStyle(Theme.text)
+                                Spacer()
+                                Text("수집하는 정보 없음").foregroundStyle(Theme.mutedText)
                                 Image(systemName: "arrow.up.right").foregroundStyle(Theme.green)
                             }
                         }
